@@ -54,6 +54,8 @@ const TripDetails = () => {
   if (loading) return <div className="p-10 text-center">Cargando...</div>;
   if (!trip) return <div className="p-10 text-center">No se encontró el viaje.</div>;
 
+  const eventDateLabel = groupDateLabel(events);
+
   return (
     <div className="min-h-screen bg-gray-50">
 
@@ -98,9 +100,16 @@ const TripDetails = () => {
 
         {/* EVENTOS */}
         <div className="bg-white rounded-2xl p-6 shadow">
-          <h3 className="font-bold mb-4">
-            Eventos del viaje ({events.length})
-          </h3>
+          <div className="flex items-baseline gap-3 flex-wrap mb-4">
+            <h3 className="font-bold">
+              Eventos del viaje ({events.length})
+            </h3>
+            {eventDateLabel && (
+              <span className="text-sm font-medium text-gray-500 whitespace-nowrap">
+                {eventDateLabel}
+              </span>
+            )}
+          </div>
 
           {events.length === 0 ? (
             <p className="text-gray-400">Sin eventos</p>
@@ -153,9 +162,11 @@ const TripDetails = () => {
                   </audio>
                 )}
 
-                <p className="text-xs text-gray-400 mt-2">
-                  {new Date(e.createdAt).toLocaleString()}
-                </p>
+                {formatItemDay(e) && (
+                  <p className="text-sm font-medium text-gray-500 mt-2">
+                    {formatItemDay(e)}
+                  </p>
+                )}
               </div>
             ))
           )}
@@ -168,19 +179,64 @@ const TripDetails = () => {
   );
 };
 
+const itemTimestamp = (item) => {
+  const raw = item.captureDate || item.createdAt;
+  if (!raw) return null;
+  const date = new Date(raw);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+
+const formatItemDay = (item) => {
+  const date = itemTimestamp(item);
+  return date ? formatDay(date) : null;
+};
+
+const pad = (value) => String(value).padStart(2, "0");
+
+const formatDay = (date) =>
+  `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`;
+
+const sameDay = (a, b) =>
+  a.getFullYear() === b.getFullYear() &&
+  a.getMonth() === b.getMonth() &&
+  a.getDate() === b.getDate();
+
+const groupDateLabel = (photos) => {
+  const dates = photos
+    .map(itemTimestamp)
+    .filter(Boolean)
+    .sort((a, b) => a - b);
+
+  if (dates.length === 0) return null;
+
+  const first = dates[0];
+  const last = dates[dates.length - 1];
+  if (sameDay(first, last)) return formatDay(first);
+
+  return `${formatDay(first)} – ${formatDay(last)}`;
+};
+
 /* GALERÍA */
 const PhotoSection = ({ title, photos, onClick, showUpload, onUpload }) => {
   // Una sola ubicación: la primera foto que tenga coordenadas
   const locationPhoto = photos.find(p => p.latitude && p.longitude);
+  const dateLabel = groupDateLabel(photos);
 
   return (
     <div className="bg-white rounded-2xl p-6 shadow">
-      <div className="flex justify-between items-center mb-4">
-        <h3 className="font-bold">{title} ({photos.length})</h3>
+      <div className="flex justify-between items-center gap-3 mb-4">
+        <div className="flex items-baseline gap-3 flex-wrap min-w-0">
+          <h3 className="font-bold">{title} ({photos.length})</h3>
+          {dateLabel && (
+            <span className="text-sm font-medium text-gray-500 whitespace-nowrap">
+              {dateLabel}
+            </span>
+          )}
+        </div>
         {showUpload && (
           <button
             onClick={onUpload}
-            className="flex items-center gap-1.5 bg-gray-900 text-white text-sm font-semibold px-4 py-2 rounded-xl hover:bg-black transition-all active:scale-95"
+            className="shrink-0 flex items-center gap-1.5 bg-gray-900 text-white text-sm font-semibold px-4 py-2 rounded-xl hover:bg-black transition-all active:scale-95"
           >
             <Camera size={16} />
             Subir foto

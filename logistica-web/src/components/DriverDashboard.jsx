@@ -22,10 +22,7 @@ const DriverDashboard = () => {
 
     const data = await res.json();
 
-    console.log("TRIPS BACKEND:", data);
-
-    // 🔥 IMPORTANTE: ya vienen filtrados desde backend
-    setTrips(data);
+    setTrips(data.filter((trip) => trip.status !== "Aprobado"));
 
   } catch (error) {
     console.error("Error al cargar viajes", error);
@@ -87,6 +84,10 @@ const DriverDashboard = () => {
         </div>
 
         <div className="grid gap-6">
+
+          {trips.length === 0 && (
+            <p className="text-gray-500">No tenés viajes pendientes.</p>
+          )}
 
           {trips.map((trip) => (
 

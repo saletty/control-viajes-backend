@@ -261,7 +261,7 @@ namespace Control_de_viajes.Controllers
             var trips = await _context.Trips
                 .Include(t => t.Tracto)
                 .Include(t => t.Semiremolque)
-                .Where(t => t.DriverName == name)
+                .Where(t => t.DriverName == name && t.Status != "Aprobado")
                 .OrderByDescending(t => t.CreatedAt)
                 .ToListAsync();
 
