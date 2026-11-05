@@ -152,32 +152,40 @@ export default function OperationsDashboard() {
             <input
               placeholder="Chofer..."
               className="border rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500"
+              value={filters.driver}
               onChange={(e) => setFilters({ ...filters, driver: e.target.value })}
             />
             <input
               placeholder="Tracto..."
               className="border rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500"
+              value={filters.tracto}
               onChange={(e) => setFilters({ ...filters, tracto: e.target.value })}
             />
             <input
               placeholder="Semiremolque..."
               className="border rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500"
+              value={filters.semiremolque}
               onChange={(e) => setFilters({ ...filters, semiremolque: e.target.value })}
             />
             <input
               placeholder="N° Factura..."
               className="border rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500"
+              value={filters.nro}
               onChange={(e) => setFilters({ ...filters, nro: e.target.value })}
             />
             <select
               className="border rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500"
+              value={filters.status}
               onChange={(e) => setFilters({ ...filters, status: e.target.value })}
             >
               <option value="all">Todos los Estados</option>
               {Object.keys(statusStyles).map(s => <option key={s} value={s}>{s}</option>)}
             </select>
             <button
-              onClick={() => setFilters({ driver: '', tracto: '', semiremolque: '', nro: '', status: 'all' })}
+              onClick={() => {
+                setFilters({ driver: '', tracto: '', semiremolque: '', nro: '', status: 'all' });
+                setPage(1);
+              }}
               className="px-3 py-2 text-xs font-semibold text-gray-500 hover:text-red-600 hover:bg-red-50 border rounded-xl transition-all flex items-center justify-center gap-1.5"
             >
               <RotateCcw size={14} /> Limpiar

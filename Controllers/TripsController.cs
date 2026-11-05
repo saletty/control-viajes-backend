@@ -71,17 +71,29 @@ namespace Control_de_viajes.Controllers
                 .Include(t => t.Semiremolque)
                 .AsQueryable();
 
-            if (!string.IsNullOrEmpty(nro))
-                query = query.Where(t => t.Nro.Contains(nro));
+            if (!string.IsNullOrWhiteSpace(nro))
+            {
+                var filter = nro.Trim();
+                query = query.Where(t => EF.Functions.ILike(t.Nro, $"%{filter}%"));
+            }
 
-            if (!string.IsNullOrEmpty(driver))
-                query = query.Where(t => t.DriverName.Contains(driver));
+            if (!string.IsNullOrWhiteSpace(driver))
+            {
+                var filter = driver.Trim();
+                query = query.Where(t => EF.Functions.ILike(t.DriverName, $"%{filter}%"));
+            }
 
-            if (!string.IsNullOrEmpty(tracto))
-                query = query.Where(t => t.Tracto != null && t.Tracto.Placa.Contains(tracto));
+            if (!string.IsNullOrWhiteSpace(tracto))
+            {
+                var filter = tracto.Trim();
+                query = query.Where(t => t.Tracto != null && EF.Functions.ILike(t.Tracto.Placa, $"%{filter}%"));
+            }
 
-            if (!string.IsNullOrEmpty(semiremolque))
-                query = query.Where(t => t.Semiremolque != null && t.Semiremolque.Placa.Contains(semiremolque));
+            if (!string.IsNullOrWhiteSpace(semiremolque))
+            {
+                var filter = semiremolque.Trim();
+                query = query.Where(t => t.Semiremolque != null && EF.Functions.ILike(t.Semiremolque.Placa, $"%{filter}%"));
+            }
 
             if (!string.IsNullOrEmpty(status) && status != "all")
                 query = query.Where(t => t.Status == status);

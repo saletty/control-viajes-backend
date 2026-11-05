@@ -194,10 +194,8 @@ const LoginScreen = () => {
           name: data.name,
           role: data.role,
           token: data.token,
+          username,
         });
-
-        sessionStorage.setItem("token", data.token);
-        sessionStorage.setItem("user", JSON.stringify(data));
 
         if (data.role === "Operaciones" || data.role === "Admin") {
           navigate("/dashboard");

@@ -23,4 +23,9 @@ namespace Control_de_viajes.Models
         public int TruckId { get; set; }
         public int? SemiId { get; set; }
     }
+
+    public class DeleteTripPhotoDto
+    {
+        public string Username { get; set; } = string.Empty;
+    }
 }

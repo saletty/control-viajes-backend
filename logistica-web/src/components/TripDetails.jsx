@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ChevronLeft, X, Camera } from 'lucide-react';
+import { ChevronLeft, X, Camera, Trash2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import API_URL from "../api";
 
@@ -15,6 +15,10 @@ const TripDetails = () => {
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [modal, setModal] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteError, setDeleteError] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const canDeletePhotos = user?.role === 'Operaciones' || user?.role === 'Admin';
 
   const fetchData = async () => {
     try {
@@ -48,8 +52,45 @@ const TripDetails = () => {
     fetchData();
   }, [id]);
 
+  const confirmDeletePhoto = async () => {
+    if (!deleteTarget) return;
+    if (!user?.username) {
+      setDeleteError('Cierra sesión e inicia nuevamente para confirmar tu cuenta administrativa.');
+      return;
+    }
+
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      const response = await fetch(`${API_URL}/api/TripPhotos/${deleteTarget.id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: user.username }),
+      });
+
+      if (!response.ok) {
+        const message = await response.text();
+        throw new Error(message || 'No se pudo eliminar la foto.');
+      }
+
+      setDeleteTarget(null);
+      await fetchData();
+    } catch (error) {
+      setDeleteError(error.message || 'No se pudo eliminar la foto.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const cancelDeletePhoto = () => {
+    if (deleting) return;
+    setDeleteTarget(null);
+    setDeleteError('');
+  };
+
   const salidaPhotos = photos.filter(p => p.type === "SALIDA");
   const llegadaPhotos = photos.filter(p => p.type === "LLEGADA");
+  const fronteraPhotos = photos.filter(p => p.type === "FRONTERA");
 
   if (loading) return <div className="p-10 text-center">Cargando...</div>;
   if (!trip) return <div className="p-10 text-center">No se encontró el viaje.</div>;
@@ -80,6 +121,17 @@ const TripDetails = () => {
           <p><b>Ruta:</b> {trip.origin} → {trip.destination}</p>
         </div>
 
+        {/* LLEGADA A FRONTERA */}
+        <PhotoSection
+          title="Llegada a frontera"
+          photos={fronteraPhotos}
+          onClick={(index) => setModal({ photos: fronteraPhotos, index })}
+          showUpload={!isDriver}
+          onUpload={() => navigate(`/camera/${id}/FRONTERA`)}
+          canDelete={canDeletePhotos}
+          onDelete={setDeleteTarget}
+        />
+
         {/* FOTOS SALIDA */}
         <PhotoSection
           title="Fotos de Salida AGESA"
@@ -87,6 +139,8 @@ const TripDetails = () => {
           onClick={(index) => setModal({ photos: salidaPhotos, index })}
           showUpload={!isDriver}
           onUpload={() => navigate(`/camera/${id}/SALIDA`)}
+          canDelete={canDeletePhotos}
+          onDelete={setDeleteTarget}
         />
 
         {/* FOTOS LLEGADA */}
@@ -96,6 +150,8 @@ const TripDetails = () => {
           onClick={(index) => setModal({ photos: llegadaPhotos, index })}
           showUpload={!isDriver}
           onUpload={() => navigate(`/camera/${id}/LLEGADA`)}
+          canDelete={canDeletePhotos}
+          onDelete={setDeleteTarget}
         />
 
         {/* EVENTOS */}
@@ -175,6 +231,15 @@ const TripDetails = () => {
       </div>
 
       {modal && <ImageModal modal={modal} setModal={setModal} />}
+      {deleteTarget && (
+        <DeletePhotoDialog
+          photo={deleteTarget}
+          error={deleteError}
+          deleting={deleting}
+          onCancel={cancelDeletePhoto}
+          onConfirm={confirmDeletePhoto}
+        />
+      )}
     </div>
   );
 };
@@ -217,7 +282,7 @@ const groupDateLabel = (photos) => {
 };
 
 /* GALERÍA */
-const PhotoSection = ({ title, photos, onClick, showUpload, onUpload }) => {
+const PhotoSection = ({ title, photos, onClick, showUpload, onUpload, canDelete, onDelete }) => {
   // Una sola ubicación: la primera foto que tenga coordenadas
   const locationPhoto = photos.find(p => p.latitude && p.longitude);
   const dateLabel = groupDateLabel(photos);
@@ -249,12 +314,25 @@ const PhotoSection = ({ title, photos, onClick, showUpload, onUpload }) => {
       ) : (
         <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
           {photos.map((photo, index) => (
-            <img
-              key={photo.id}
-              src={photo.url}
-              onClick={() => onClick(index)}
-              className="h-40 w-full object-cover rounded-xl cursor-pointer hover:scale-105 transition"
-            />
+            <div key={photo.id} className="relative group">
+              <img
+                src={photo.url}
+                alt={`${title}, foto ${index + 1}`}
+                onClick={() => onClick(index)}
+                className="h-40 w-full object-cover rounded-xl cursor-pointer hover:scale-[1.02] transition"
+              />
+              {canDelete && (
+                <button
+                  type="button"
+                  onClick={() => onDelete(photo)}
+                  aria-label="Eliminar foto"
+                  title="Eliminar foto"
+                  className="absolute top-2 right-2 rounded-lg bg-red-600 p-2 text-white shadow hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-white"
+                >
+                  <Trash2 size={17} />
+                </button>
+              )}
+            </div>
           ))}
         </div>
       )}
@@ -276,6 +354,38 @@ const PhotoSection = ({ title, photos, onClick, showUpload, onUpload }) => {
     </div>
   );
 };
+
+const DeletePhotoDialog = ({ photo, error, deleting, onCancel, onConfirm }) => (
+  <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
+    <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h2 className="text-lg font-bold text-gray-900">Eliminar esta foto</h2>
+          <p className="mt-2 text-sm text-gray-600">
+            La foto se eliminará definitivamente del viaje y no se podrá recuperar.
+          </p>
+        </div>
+        <button type="button" onClick={onCancel} disabled={deleting} className="rounded-lg p-1 text-gray-500 hover:bg-gray-100" aria-label="Cerrar">
+          <X size={22} />
+        </button>
+      </div>
+
+      <img src={photo.url} alt="Foto seleccionada para eliminar" className="mt-4 h-36 w-full rounded-xl object-cover" />
+
+      {error && <p role="alert" className="mt-3 text-sm font-medium text-red-600">{error}</p>}
+
+      <div className="mt-5 flex justify-end gap-3">
+        <button type="button" onClick={onCancel} disabled={deleting} className="rounded-xl border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+          Cancelar
+        </button>
+        <button type="button" onClick={onConfirm} disabled={deleting} className="flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50">
+          <Trash2 size={16} />
+          {deleting ? 'Eliminando…' : 'Eliminar foto'}
+        </button>
+      </div>
+    </div>
+  </div>
+);
 
 /* MODAL */
 const ImageModal = ({ modal, setModal }) => {

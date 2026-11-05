@@ -3,6 +3,7 @@ using Control_de_viajes.Data;
 using Control_de_viajes.Models;
 using CloudinaryDotNet;
 using CloudinaryDotNet.Actions;
+using Microsoft.EntityFrameworkCore;
 
 namespace Control_de_viajes.Controllers
 {
@@ -79,8 +80,20 @@ namespace Control_de_viajes.Controllers
 
         //  ELIMINAR FOTO
         [HttpDelete("{id}")]
-        public async Task<IActionResult> DeletePhoto(int id)
+        public async Task<IActionResult> DeletePhoto(int id, [FromBody] DeleteTripPhotoDto request)
         {
+            if (request == null || string.IsNullOrWhiteSpace(request.Username))
+                return BadRequest("No se identificó la cuenta administrativa.");
+
+            var user = await _context.Users.FirstOrDefaultAsync(u =>
+                u.Username == request.Username);
+
+            if (user == null)
+                return Unauthorized("No se encontró la cuenta indicada.");
+
+            if (user.Role != "Operaciones" && user.Role != "Admin")
+                return Forbid();
+
             var photo = await _context.TripPhotos.FindAsync(id);
 
             if (photo == null)
@@ -88,10 +101,8 @@ namespace Control_de_viajes.Controllers
 
             try
             {
-                //  EXTRAER PUBLIC ID DESDE URL
                 var uri = new Uri(photo.Url);
-                var segments = uri.AbsolutePath.Split('/');
-                var fileName = segments.Last();
+                var fileName = uri.AbsolutePath.Split('/').Last();
                 var publicId = "trips/photos/" + Path.GetFileNameWithoutExtension(fileName);
                 var deleteParams = new DeletionParams(publicId);
                 await _cloudinary.DestroyAsync(deleteParams);
@@ -99,7 +110,7 @@ namespace Control_de_viajes.Controllers
                 _context.TripPhotos.Remove(photo);
                 await _context.SaveChangesAsync();
 
-                return Ok("Foto eliminada");
+                return Ok("Foto eliminada definitivamente");
             }
             catch (Exception ex)
             {
