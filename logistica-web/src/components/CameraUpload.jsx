@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Camera, RefreshCw, Check, X } from 'lucide-react';
 import API_URL from "../api";
@@ -17,16 +17,14 @@ const CameraUpload = () => {
 
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
+  const streamRef = useRef(null);
+  const cameraRequestIdRef = useRef(0);
+  const isMountedRef = useRef(false);
   const [image, setImage] = useState(null);
   const [uploading, setUploading] = useState(false);
-  const [stream, setStream] = useState(null);
 
-  useEffect(() => {
-    startCamera();
-    return () => stopCamera();
-  }, []);
-
-  const startCamera = async () => {
+  const startCamera = useCallback(async () => {
+    const requestId = ++cameraRequestIdRef.current;
     try {
       const mediaStream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { exact: "environment" } },
@@ -35,21 +33,44 @@ const CameraUpload = () => {
         return navigator.mediaDevices.getUserMedia({ video: true });
       });
 
-      setStream(mediaStream);
+      // Si salimos de la pantalla mientras el navegador pedía permiso,
+      // detenemos la cámara en cuanto se resuelva la solicitud.
+      if (!isMountedRef.current || requestId !== cameraRequestIdRef.current) {
+        mediaStream.getTracks().forEach(track => track.stop());
+        return;
+      }
+
+      streamRef.current = mediaStream;
       if (videoRef.current) {
         videoRef.current.srcObject = mediaStream;
       }
     } catch (err) {
+      if (!isMountedRef.current || requestId !== cameraRequestIdRef.current) return;
       console.error("Error al acceder a la cámara:", err);
       alert("No se pudo acceder a la cámara. Verifica los permisos.");
     }
-  };
+  }, []);
 
-  const stopCamera = () => {
-    if (stream) {
-      stream.getTracks().forEach(track => track.stop());
+  const stopCamera = useCallback(() => {
+    cameraRequestIdRef.current += 1;
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
     }
-  };
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    startCamera();
+
+    return () => {
+      isMountedRef.current = false;
+      stopCamera();
+    };
+  }, [startCamera, stopCamera]);
 
   const capturePhoto = () => {
     const video = videoRef.current;
