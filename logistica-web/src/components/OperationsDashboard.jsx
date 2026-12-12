@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Truck, LogOut, Eye, Check, X, ChevronLeft, ChevronRight, Pencil, Trash2, RotateCcw } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
+import { apiErrorMessage, apiFetch } from '../apiClient';
 import API_URL from "../api";
 
 
@@ -9,6 +10,7 @@ export default function OperationsDashboard() {
   const navigate = useNavigate();
   const [trips, setTrips] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const { user, logout } = useAuth();
   const isAdmin = user?.role === "Admin";
   const [page, setPage] = useState(1);
@@ -34,8 +36,8 @@ export default function OperationsDashboard() {
   if (!selectedTripToDelete) return;
 
   try {
-    const res = await fetch(`${API_URL}/api/trips/${selectedTripToDelete.id}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error(await res.text());
+    const res = await apiFetch(`${API_URL}/api/trips/${selectedTripToDelete.id}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error(await apiErrorMessage(res, 'No se pudo eliminar el viaje.'));
     setSelectedTripToDelete(null);
     fetchTrips();
   } catch (error) {
@@ -43,9 +45,10 @@ export default function OperationsDashboard() {
   }
 };
 
-  const fetchTrips = async () => {
+  const fetchTrips = useCallback(async () => {
     try {
       setLoading(true);
+      setLoadError('');
       const params = new URLSearchParams();
       if (filters.driver) params.append("driver", filters.driver);
       if (filters.nro) params.append("nro", filters.nro);
@@ -56,8 +59,8 @@ export default function OperationsDashboard() {
       params.append("page", page.toString());
       params.append("pageSize", "10");
 
-      const res = await fetch(`${API_URL}/api/trips?${params}`);
-      if (!res.ok) throw new Error("Error en backend");
+      const res = await apiFetch(`${API_URL}/api/trips?${params}`);
+      if (!res.ok) throw new Error(await apiErrorMessage(res, "No se pudieron cargar los viajes."));
 
       const data = await res.json();
     
@@ -65,25 +68,26 @@ export default function OperationsDashboard() {
       setTotalPages(data.totalPages || 1);
     } catch (error) {
       console.error("ERROR:", error);
+      setLoadError(error.message || "No se pudieron cargar los viajes.");
       setTrips([]);
     } finally {
       setLoading(false);
     }
-  };
+  }, [filters, page]);
 
   useEffect(() => {
     fetchTrips();
-  }, [filters, page]);
+  }, [fetchTrips]);
 
 
   const approveTrip = async (id) => {
   try {
     // Cambiamos /finish por /approve (o el nombre que use tu backend para aprobar)
-    const res = await fetch(`${API_URL}/api/trips/${id}/approve`, { 
+    const res = await apiFetch(`${API_URL}/api/trips/${id}/approve`, {
       method: 'PUT' 
     });
     
-    if (!res.ok) throw new Error(await res.text());
+    if (!res.ok) throw new Error(await apiErrorMessage(res, 'No se pudo aprobar el viaje.'));
     
     fetchTrips(); // Recargar la tabla para ver el cambio de color
   } catch (error) {
@@ -93,8 +97,8 @@ export default function OperationsDashboard() {
 
   const rejectTrip = async (id) => {
     try {
-      const res = await fetch(`${API_URL}/api/trips/${id}/reject`, { method: 'PUT' });
-      if (!res.ok) throw new Error(await res.text());
+      const res = await apiFetch(`${API_URL}/api/trips/${id}/reject`, { method: 'PUT' });
+      if (!res.ok) throw new Error(await apiErrorMessage(res, 'No se pudo rechazar el viaje.'));
       fetchTrips();
     } catch (error) {
       alert(error.message);
@@ -145,6 +149,7 @@ export default function OperationsDashboard() {
       </div>
 
       <div className="max-w-7xl mx-auto px-6 py-6">
+        {loadError && <p className="mb-4 rounded-xl bg-red-50 p-4 text-sm text-red-700">{loadError}</p>}
         {/* FILTROS */}
         <div className="bg-white rounded-2xl border p-6 mb-6">
           <h2 className="font-semibold mb-4 text-gray-400 text-xs uppercase tracking-widest">Filtrar viajes</h2>

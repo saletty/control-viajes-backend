@@ -23,3 +23,12 @@ wwwroot/uploads/
 
 # NuGet
 *.nupkg
+
+# Local secrets and environment-specific configuration
+.env
+.env.*
+!.env.example
+!**/.env.example
+appsettings.Local.json
+appsettings.*.local.json
+*.secrets.json

@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import API_URL from "../api";
+import { apiErrorMessage, apiFetch } from '../apiClient';
 
 export default function NewTrip() {
   const navigate = useNavigate();
@@ -18,6 +19,7 @@ export default function NewTrip() {
   const [tractoId, setTractoId] = useState('');
   const [semiremolqueId, setSemiremolqueId] = useState('');
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
 
   const [drivers, setDrivers] = useState([]);
   const [driverSearch, setDriverSearch] = useState('');
@@ -36,32 +38,37 @@ export default function NewTrip() {
   const [newTruck, setNewTruck] = useState({ placa: '', tipo: 'Tracto' });
   const [loadingTruck, setLoadingTruck] = useState(false);
 
-  const fetchTrucks = async () => {
+  const fetchTrucks = useCallback(async () => {
     try {
-      const res = await fetch(`${API_URL}/api/Trucks`);
-      if (!res.ok) return;
+      const res = await apiFetch(`${API_URL}/api/Trucks`);
+      if (!res.ok) throw new Error(await apiErrorMessage(res, 'No se pudieron cargar las unidades.'));
       const data = await res.json();
       setTractos(data.filter(t => t.tipo === 'Tracto'));
       setSemis(data.filter(t => t.tipo === 'Semiremolque'));
     } catch (error) {
       console.error(error);
+      setLoadError(error.message || 'No se pudieron cargar las unidades.');
     }
-  };
+  }, []);
 
-  const fetchDrivers = async () => {
+  const fetchDrivers = useCallback(async () => {
     try {
-      const res = await fetch(`${API_URL}/api/Auth/conductors`);
-      if (!res.ok) return;
+      const res = await apiFetch(`${API_URL}/api/Auth/conductors`);
+      if (!res.ok) throw new Error(await apiErrorMessage(res, 'No se pudo cargar la lista de conductores.'));
       setDrivers(await res.json());
     } catch (error) {
       console.error(error);
+      setLoadError(error.message || 'No se pudo cargar la lista de conductores.');
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchTrucks();
-    fetchDrivers();
-  }, []);
+    const loadTimer = window.setTimeout(() => {
+      void fetchTrucks();
+      void fetchDrivers();
+    }, 0);
+    return () => window.clearTimeout(loadTimer);
+  }, [fetchTrucks, fetchDrivers]);
 
   // Cerrar dropdown al hacer clic fuera
   useEffect(() => {
@@ -105,15 +112,14 @@ export default function NewTrip() {
     e.preventDefault();
     try {
       setLoadingDriver(true);
-      const res = await fetch(`${API_URL}/api/Auth/create-driver`, {
+      const res = await apiFetch(`${API_URL}/api/Auth/create-driver`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newDriver),
       });
 
       if (!res.ok) {
-        const err = await res.json();
-        alert(err.message || 'Error al crear conductor');
+        alert(await apiErrorMessage(res, 'Error al crear conductor'));
         return;
       }
 
@@ -136,15 +142,14 @@ export default function NewTrip() {
     e.preventDefault();
     try {
       setLoadingTruck(true);
-      const res = await fetch(`${API_URL}/api/Trucks`, {
+      const res = await apiFetch(`${API_URL}/api/Trucks`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newTruck),
       });
 
       if (!res.ok) {
-        const err = await res.json();
-        alert(err.message || 'Error al crear placa');
+        alert(await apiErrorMessage(res, 'Error al crear placa'));
         return;
       }
 
@@ -182,7 +187,7 @@ export default function NewTrip() {
 
     try {
       setLoading(true);
-      const res = await fetch(`${API_URL}/api/Trips`, {
+      const res = await apiFetch(`${API_URL}/api/Trips`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -197,8 +202,7 @@ export default function NewTrip() {
       });
 
       if (!res.ok) {
-        const errorText = await res.text();
-        alert(errorText);
+        alert(await apiErrorMessage(res, 'No se pudo crear el viaje.'));
         return;
       }
 
@@ -225,6 +229,8 @@ export default function NewTrip() {
             + Registrar Placa
           </button>
         </div>
+
+        {loadError && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-4 text-sm text-red-700">{loadError}</p>}
 
         <form onSubmit={handleSubmit} className="space-y-4">
 

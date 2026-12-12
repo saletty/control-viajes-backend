@@ -1,28 +1,45 @@
-﻿using Control_de_viajes.Data;
+using Control_de_viajes.Data;
 using Control_de_viajes.Models;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using Control_de_viajes.Services;
 
 namespace Control_de_viajes.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
+    [Authorize]
     public class TripVideosController : ControllerBase
     {
         private readonly AppDbContext _context;
+        private readonly TripAccessService _tripAccess;
+        private readonly ILogger<TripVideosController> _logger;
 
-        public TripVideosController(AppDbContext context)
+        public TripVideosController(
+            AppDbContext context,
+            TripAccessService tripAccess,
+            ILogger<TripVideosController> logger)
         {
             _context = context;
+            _tripAccess = tripAccess;
+            _logger = logger;
         }
 
         // ==========================================
         // SUBIR VIDEO (SALIDA o LLEGADA)
         // ==========================================
         [HttpPost("{tripId}")]
+        [Authorize(Roles = "Conductor")]
         [RequestSizeLimit(104857600)] // Límite de 100MB a nivel de método
         public async Task<IActionResult> UploadVideo(int tripId, [FromForm] IFormFile file, [FromQuery] string type)
         {
+            if (!User.IsInRole("Conductor")
+                || !await _tripAccess.CanDriverAccessTripAsync(User, tripId))
+            {
+                return Forbid();
+            }
+
             try
             {
                 if (file == null || file.Length == 0)
@@ -66,7 +83,8 @@ namespace Control_de_viajes.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, $"Error en el servidor de Terranera: {ex.Message}");
+                _logger.LogError(ex, "Failed to store a trip video for trip {TripId}.", tripId);
+                return StatusCode(500, new { message = "No se pudo guardar el video." });
             }
         }
 
@@ -74,9 +92,23 @@ namespace Control_de_viajes.Controllers
         // OBTENER VIDEOS DE UN VIAJE
         // ==========================================
         [HttpGet("{tripId}")]
+        [Authorize(Roles = "Conductor,Operaciones,Admin")]
         public async Task<IActionResult> GetVideosByTrip(int tripId)
         {
+            if (User.IsInRole("Conductor")
+                && !await _tripAccess.CanDriverAccessTripAsync(User, tripId))
+            {
+                return Forbid();
+            }
+            if (!User.IsInRole("Conductor")
+                && !User.IsInRole("Operaciones")
+                && !User.IsInRole("Admin"))
+            {
+                return Forbid();
+            }
+
             var videos = await _context.TripVideos
+                .AsNoTracking()
                 .Where(v => v.TripId == tripId)
                 .OrderByDescending(v => v.CreatedAt)
                 .ToListAsync();

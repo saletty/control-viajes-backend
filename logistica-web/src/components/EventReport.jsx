@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { ChevronLeft, Loader2 } from "lucide-react";
 import API_URL from "../api";
+import { apiErrorMessage, apiFetch } from "../apiClient";
 
 export default function EventReport() {
   const { id } = useParams();
@@ -57,7 +58,7 @@ export default function EventReport() {
       setMediaRecorder(recorder);
       setRecording(true);
 
-    } catch (err) {
+    } catch {
       alert("No se pudo acceder al micrófono");
     }
   };
@@ -133,7 +134,7 @@ export default function EventReport() {
         "captureDate",
         new Date().toISOString()
         );
-        const res = await fetch(
+        const res = await apiFetch(
           `${API_URL}/api/TripEvents/${id}`,
           {
             method: "POST",
@@ -142,9 +143,7 @@ export default function EventReport() {
         );
 
         if (!res.ok) {
-          throw new Error(
-            await res.text()
-          );
+          throw new Error(await apiErrorMessage(res, "No se pudo subir el evento."));
         }
       }
 
@@ -177,7 +176,7 @@ export default function EventReport() {
           );
         }
 
-        const res = await fetch(
+        const res = await apiFetch(
           `${API_URL}/api/TripEvents/${id}`,
           {
             method: "POST",
@@ -186,9 +185,7 @@ export default function EventReport() {
         );
 
         if (!res.ok) {
-          throw new Error(
-            "Fallo al subir evento"
-          );
+          throw new Error(await apiErrorMessage(res, "No se pudo subir el evento."));
         }
       }
 

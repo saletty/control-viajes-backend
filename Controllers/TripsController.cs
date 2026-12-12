@@ -1,7 +1,10 @@
 ﻿using Control_de_viajes.Data;
 using Control_de_viajes.Models;
+using Control_de_viajes.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Control_de_viajes.Controllers
 {
@@ -10,23 +13,48 @@ namespace Control_de_viajes.Controllers
     public class TripsController : ControllerBase
     {
         private readonly AppDbContext _context;
+        private readonly IOptionsMonitor<PhotoRequirementsOptions> _photoRequirementsOptions;
+        private readonly TripMutationCoordinator _tripMutationCoordinator;
+        private readonly TripAccessService _tripAccess;
+        private readonly ILogger<TripsController> _logger;
 
-        public TripsController(AppDbContext context)
+        public TripsController(
+            AppDbContext context,
+            IOptionsMonitor<PhotoRequirementsOptions> photoRequirementsOptions,
+            TripMutationCoordinator tripMutationCoordinator,
+            TripAccessService tripAccess,
+            ILogger<TripsController> logger)
         {
             _context = context;
+            _photoRequirementsOptions = photoRequirementsOptions;
+            _tripMutationCoordinator = tripMutationCoordinator;
+            _tripAccess = tripAccess;
+            _logger = logger;
         }
 
         // =========================
         // CREAR VIAJE
         // =========================
         [HttpPost]
+        [Authorize(Roles = "Operaciones")]
         public async Task<IActionResult> CreateTrip([FromBody] Trip trip)
         {
+            if (!User.IsInRole("Operaciones")) return Forbid();
+
             try
             {
+                var assignedDriver = await _tripAccess.ResolveUnambiguousDriverNameAsync(trip.DriverName);
+                if (assignedDriver is null)
+                    return BadRequest(new { message = "El conductor asignado no existe o su nombre no es unico." });
+
                 // Aseguramos UTC para PostgreSQL
+                trip.Id = 0;
+                trip.DriverName = assignedDriver.Name;
                 trip.CreatedAt = DateTime.UtcNow;
                 trip.Status = "Pendiente";
+                PhotoRequirementCatalog.AssignVersionToNewTrip(
+                    trip,
+                    _photoRequirementsOptions.CurrentValue.ActiveVersion);
 
                 var tracto = await _context.Trucks.FindAsync(trip.TractoId);
                 var semi = await _context.Trucks.FindAsync(trip.SemiremolqueId);
@@ -48,8 +76,8 @@ namespace Control_de_viajes.Controllers
             }
             catch (Exception ex)
             {
-                var innerError = ex.InnerException?.Message ?? ex.Message;
-                return StatusCode(500, $"Error al guardar en PostgreSQL: {innerError}");
+                _logger.LogError(ex, "Failed to create a trip.");
+                return StatusCode(500, new { message = "No se pudo guardar el viaje." });
             }
         }
 
@@ -57,6 +85,7 @@ namespace Control_de_viajes.Controllers
         // LISTAR VIAJES (Filtros Admin + Paginación)
         // =========================
         [HttpGet]
+        [Authorize(Roles = "Operaciones,Admin")]
         public async Task<IActionResult> GetTrips(
             string? nro,
             string? driver,
@@ -103,7 +132,7 @@ namespace Control_de_viajes.Controllers
             var totalPages = (int)Math.Ceiling((double)totalItems / pageSize);
 
             
-           var result = await query
+           var tripsPage = await query
             .OrderByDescending(t => Convert.ToInt32(t.Nro))
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
@@ -116,11 +145,44 @@ namespace Control_de_viajes.Controllers
                 t.Destination,
                 t.Status,
                 t.StartDate,
+                t.PhotoRequirementVersion,
                 t.Tracto,
                 t.Semiremolque,
                 HasEvents = _context.TripEvents.Any(e => e.TripId == t.Id)
             })
             .ToListAsync();
+
+            var tripIds = tripsPage.Select(t => t.Id).ToArray();
+            var evidencePhotos = await _context.TripPhotos
+                .Where(photo => tripIds.Contains(photo.TripId))
+                .Select(photo => new TripPhoto
+                {
+                    TripId = photo.TripId,
+                    Type = photo.Type,
+                    EvidenceCode = photo.EvidenceCode
+                })
+                .ToListAsync();
+            var photosByTrip = evidencePhotos.GroupBy(photo => photo.TripId)
+                .ToDictionary(group => group.Key, group => (IEnumerable<TripPhoto>)group.ToArray());
+
+            var result = tripsPage.Select(t => new
+            {
+                t.Id,
+                t.Nro,
+                t.DriverName,
+                t.Origin,
+                t.Destination,
+                t.Status,
+                t.StartDate,
+                t.PhotoRequirementVersion,
+                PhotoRequirements = PhotoRequirementCatalog.ForVersion(t.PhotoRequirementVersion),
+                PhotoEvidence = PhotoRequirementCatalog.Summarize(
+                    t.PhotoRequirementVersion,
+                    photosByTrip.GetValueOrDefault(t.Id) ?? Array.Empty<TripPhoto>()),
+                t.Tracto,
+                t.Semiremolque,
+                t.HasEvents
+            });
 
             return Ok(new
             {
@@ -135,13 +197,62 @@ namespace Control_de_viajes.Controllers
         // INICIAR VIAJE (Chofer)
         // =========================
         [HttpPut("{id}/start")]
+        [Authorize(Roles = "Conductor")]
         public async Task<IActionResult> StartTrip(int id)
         {
-            var trip = await _context.Trips.FindAsync(id);
-            if (trip == null) return NotFound("Viaje no encontrado");
+            if (!User.IsInRole("Conductor")) return Forbid();
+            if (!await _tripAccess.CanDriverAccessTripAsync(User, id)) return Forbid();
 
-            trip.Status = "EnRuta";
-            trip.StartDate = DateTime.UtcNow; // UTC obligatorio
+            var tripInfo = await _context.Trips.AsNoTracking()
+                .Where(item => item.Id == id)
+                .Select(item => new { item.PhotoRequirementVersion })
+                .SingleOrDefaultAsync();
+            if (tripInfo == null) return NotFound("Viaje no encontrado");
+
+            if (tripInfo.PhotoRequirementVersion == PhotoRequirementCatalog.ExpandedVersion)
+            {
+                await using var lockedTrip = await _tripMutationCoordinator.LockTripAsync(id);
+                if (lockedTrip == null) return NotFound("Viaje no encontrado");
+
+                var trip = lockedTrip.Trip;
+                if (trip.Status is "Aprobado" or "Revision")
+                    return Conflict(new { error = "trip_finalized", message = "El viaje ya está finalizado." });
+
+                var photos = await _context.TripPhotos
+                    .Where(photo => photo.TripId == id
+                        && (photo.Type.ToUpper() == PhotoRequirementCatalog.SalidaType
+                            || photo.Type.ToUpper() == PhotoRequirementCatalog.LlegadaType))
+                    .ToListAsync();
+                var missingEvidenceCodes = PhotoEvidencePolicy.MissingEvidenceCodes(
+                    trip,
+                    PhotoRequirementCatalog.SalidaType,
+                    photos);
+                if (missingEvidenceCodes.Count > 0)
+                {
+                    return Conflict(new
+                    {
+                        error = "missing_evidence",
+                        message = "No se puede iniciar el viaje: faltan evidencias obligatorias de SALIDA.",
+                        tripId = id,
+                        photoRequirementVersion = trip.PhotoRequirementVersion,
+                        type = PhotoRequirementCatalog.SalidaType,
+                        missingEvidenceCodes
+                    });
+                }
+
+                trip.Status = "EnRuta";
+                trip.StartDate = DateTime.UtcNow;
+                await _context.SaveChangesAsync();
+                await lockedTrip.CommitAsync();
+                return Ok("Viaje iniciado correctamente.");
+            }
+
+            var legacyTrip = await _context.Trips.FindAsync(id);
+            if (legacyTrip == null) return NotFound("Viaje no encontrado");
+            if (legacyTrip.Status is "Aprobado" or "Revision")
+                return Conflict(new { error = "trip_finalized", message = "El viaje ya está finalizado." });
+            legacyTrip.Status = "EnRuta";
+            legacyTrip.StartDate = DateTime.UtcNow; // UTC obligatorio
 
             await _context.SaveChangesAsync();
             return Ok("Viaje iniciado correctamente.");
@@ -151,13 +262,62 @@ namespace Control_de_viajes.Controllers
         // FINALIZAR VIAJE (Chofer -> Revisión)
         // ==========================================
         [HttpPut("{id}/finish")]
+        [Authorize(Roles = "Conductor")]
         public async Task<IActionResult> FinishTrip(int id)
         {
-            var trip = await _context.Trips.FindAsync(id);
-            if (trip == null) return NotFound("Viaje no encontrado");
+            if (!User.IsInRole("Conductor")) return Forbid();
+            if (!await _tripAccess.CanDriverAccessTripAsync(User, id)) return Forbid();
 
-            trip.Status = "Revision";
-            trip.EndDate = DateTime.UtcNow;
+            var tripInfo = await _context.Trips.AsNoTracking()
+                .Where(item => item.Id == id)
+                .Select(item => new { item.PhotoRequirementVersion })
+                .SingleOrDefaultAsync();
+            if (tripInfo == null) return NotFound("Viaje no encontrado");
+
+            if (tripInfo.PhotoRequirementVersion == PhotoRequirementCatalog.ExpandedVersion)
+            {
+                await using var lockedTrip = await _tripMutationCoordinator.LockTripAsync(id);
+                if (lockedTrip == null) return NotFound("Viaje no encontrado");
+
+                var trip = lockedTrip.Trip;
+                if (string.Equals(trip.Status, "Aprobado", StringComparison.Ordinal))
+                    return Conflict(new { error = "trip_finalized", message = "El viaje ya está finalizado." });
+
+                var photos = await _context.TripPhotos
+                    .Where(photo => photo.TripId == id
+                        && (photo.Type.ToUpper() == PhotoRequirementCatalog.SalidaType
+                            || photo.Type.ToUpper() == PhotoRequirementCatalog.LlegadaType))
+                    .ToListAsync();
+                var missingEvidenceCodes = PhotoEvidencePolicy.MissingEvidenceCodes(
+                    trip,
+                    PhotoRequirementCatalog.LlegadaType,
+                    photos);
+                if (missingEvidenceCodes.Count > 0)
+                {
+                    return Conflict(new
+                    {
+                        error = "missing_evidence",
+                        message = "No se puede finalizar el viaje: faltan evidencias obligatorias de LLEGADA.",
+                        tripId = id,
+                        photoRequirementVersion = trip.PhotoRequirementVersion,
+                        type = PhotoRequirementCatalog.LlegadaType,
+                        missingEvidenceCodes
+                    });
+                }
+
+                trip.Status = "Revision";
+                trip.EndDate = DateTime.UtcNow;
+                await _context.SaveChangesAsync();
+                await lockedTrip.CommitAsync();
+                return Ok("Evidencias enviadas. El viaje está en revisión.");
+            }
+
+            var legacyTrip = await _context.Trips.FindAsync(id);
+            if (legacyTrip == null) return NotFound("Viaje no encontrado");
+            if (string.Equals(legacyTrip.Status, "Aprobado", StringComparison.Ordinal))
+                return Conflict(new { error = "trip_finalized", message = "El viaje ya está finalizado." });
+            legacyTrip.Status = "Revision";
+            legacyTrip.EndDate = DateTime.UtcNow;
 
             await _context.SaveChangesAsync();
             return Ok("Evidencias enviadas. El viaje está en revisión.");
@@ -167,8 +327,10 @@ namespace Control_de_viajes.Controllers
         // APROBAR VIAJE (Admin -> Libera Camiones)
         // ==========================================
         [HttpPut("{id}/approve")]
+        [Authorize(Roles = "Operaciones")]
         public async Task<IActionResult> ApproveTrip(int id)
         {
+            if (!User.IsInRole("Operaciones")) return Forbid();
             var trip = await _context.Trips.FindAsync(id);
             if (trip == null) return NotFound("Viaje no encontrado");
 
@@ -190,8 +352,10 @@ namespace Control_de_viajes.Controllers
         // RECHAZAR VIAJE (Admin -> Chofer corrige)
         // ==========================================
         [HttpPut("{id}/reject")]
+        [Authorize(Roles = "Operaciones")]
         public async Task<IActionResult> RejectTrip(int id)
         {
+            if (!User.IsInRole("Operaciones")) return Forbid();
             var trip = await _context.Trips.FindAsync(id);
             if (trip == null) return NotFound("Viaje no encontrado");
 
@@ -211,12 +375,18 @@ namespace Control_de_viajes.Controllers
         // EDITAR VIAJE
         // =========================
         [HttpPut("{id}")]
+        [Authorize(Roles = "Operaciones")]
         public async Task<IActionResult> UpdateTrip(int id, [FromBody] Trip updatedTrip)
         {
+            if (!User.IsInRole("Operaciones")) return Forbid();
+            var assignedDriver = await _tripAccess.ResolveUnambiguousDriverNameAsync(updatedTrip.DriverName);
+            if (assignedDriver is null)
+                return BadRequest(new { message = "El conductor asignado no existe o su nombre no es unico." });
+
             var trip = await _context.Trips.FindAsync(id);
             if (trip == null) return NotFound("Viaje no encontrado");
 
-            trip.DriverName = updatedTrip.DriverName;
+            trip.DriverName = assignedDriver.Name;
             trip.Origin = updatedTrip.Origin;
             trip.Destination = updatedTrip.Destination;
             trip.TractoId = updatedTrip.TractoId;
@@ -231,8 +401,10 @@ namespace Control_de_viajes.Controllers
         // ELIMINAR VIAJE (Libera camiones si estaban asignados)
         // =========================
         [HttpDelete("{id}")]
+        [Authorize(Roles = "Operaciones")]
         public async Task<IActionResult> DeleteTrip(int id)
         {
+            if (!User.IsInRole("Operaciones")) return Forbid();
             var trip = await _context.Trips.FindAsync(id);
             if (trip == null) return NotFound("Viaje no encontrado");
 
@@ -252,11 +424,19 @@ namespace Control_de_viajes.Controllers
         }
 
         [HttpGet("{id}")]
+        [Authorize(Roles = "Conductor,Operaciones,Admin")]
         public async Task<IActionResult> GetTripById(int id)
         {
+            if (User.IsInRole("Conductor")
+                && !await _tripAccess.CanDriverAccessTripAsync(User, id))
+            {
+                return Forbid();
+            }
+
             var trip = await _context.Trips
                 .Include(t => t.Tracto)
                 .Include(t => t.Semiremolque)
+                .Include(t => t.Photos)
                 .FirstOrDefaultAsync(t => t.Id == id);
 
             if (trip == null) return NotFound("Viaje no encontrado");
@@ -268,12 +448,17 @@ namespace Control_de_viajes.Controllers
         // VIAJES DEL CHOFER
         // =========================
         [HttpGet("driver/{name}")]
+        [Authorize(Roles = "Conductor")]
         public async Task<IActionResult> GetDriverTrips(string name)
         {
+            var driver = await _tripAccess.GetUnambiguousCurrentDriverAsync(User);
+            if (driver is null) return Forbid();
+
             var trips = await _context.Trips
                 .Include(t => t.Tracto)
                 .Include(t => t.Semiremolque)
-                .Where(t => t.DriverName == name && t.Status != "Aprobado")
+                .Include(t => t.Photos)
+                .Where(t => t.DriverName == driver.Name && t.Status != "Aprobado")
                 .OrderByDescending(t => t.CreatedAt)
                 .ToListAsync();
 

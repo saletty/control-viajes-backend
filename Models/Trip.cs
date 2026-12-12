@@ -1,5 +1,6 @@
 ﻿using Control_de_viajes.Models;
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 using System.Diagnostics;
 
 public class Trip
@@ -18,7 +19,9 @@ public class Trip
     public string DriverName { get; set; }
 
 
-    public string? Status { get; set; } 
+    public string? Status { get; set; }
+
+    public int? PhotoRequirementVersion { get; set; }
 
     public int TractoId { get; set; }
     public int SemiremolqueId { get; set; }
@@ -35,4 +38,12 @@ public class Trip
 
     public List<TripPhoto> Photos { get; set; } = new();
     public List<TripEvent> Events { get; set; } = new();
+
+    [NotMapped]
+    public PhotoRequirementsDefinition PhotoRequirements =>
+        PhotoRequirementCatalog.ForVersion(PhotoRequirementVersion);
+
+    [NotMapped]
+    public PhotoEvidenceSummary PhotoEvidence =>
+        PhotoRequirementCatalog.Summarize(PhotoRequirementVersion, Photos);
 }

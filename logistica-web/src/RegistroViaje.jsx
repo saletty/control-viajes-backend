@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import axios from 'axios';
+import { apiAxios } from './apiClient';
 
 function RegistroViaje() {
   const [driverName, setDriverName] = useState('');
@@ -20,11 +20,11 @@ function RegistroViaje() {
     if (foto) formData.append('archivo', foto);
 
     try {
-      await axios.post('https://localhost:7070/api/trips', formData);
+      await apiAxios.post('https://localhost:7070/api/trips', formData);
       alert('✅ ¡Viaje y Foto registrados correctamente!');
       // Limpiar formulario
       setDriverName(''); setOrigin(''); setDestination(''); setFoto(null);
-    } catch (error) {
+    } catch {
       alert('❌ Error al enviar. Revisa la conexión.');
     } finally {
       setLoading(false);

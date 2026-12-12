@@ -1,6 +1,9 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.EntityFrameworkCore;
 using Control_de_viajes.Data;
 using Control_de_viajes.Models;
+using Control_de_viajes.Services;
 using CloudinaryDotNet;
 using CloudinaryDotNet.Actions;
 
@@ -8,21 +11,31 @@ namespace Control_de_viajes.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
+    [Authorize]
     public class TripEventsController : ControllerBase
     {
         private readonly AppDbContext _context;
         private readonly Cloudinary _cloudinary;
+        private readonly TripAccessService _tripAccess;
+        private readonly ILogger<TripEventsController> _logger;
 
 
-        public TripEventsController(AppDbContext context, Cloudinary cloudinary)
+        public TripEventsController(
+            AppDbContext context,
+            Cloudinary cloudinary,
+            TripAccessService tripAccess,
+            ILogger<TripEventsController> logger)
         {
             _context = context;
             _cloudinary = cloudinary;
+            _tripAccess = tripAccess;
+            _logger = logger;
         }
 
         //  SUBIR AUDIO
 
         [HttpPost("{tripId}")]
+        [Authorize(Roles = "Conductor")]
         public async Task<IActionResult> UploadAudio(
         int tripId,
         IFormFile? audio,
@@ -33,6 +46,12 @@ namespace Control_de_viajes.Controllers
         [FromForm] double? longitude,
         [FromForm] DateTime? captureDate)
             {
+            if (!User.IsInRole("Conductor")
+                || !await _tripAccess.CanDriverAccessTripAsync(User, tripId))
+            {
+                return Forbid();
+            }
+
             try
             {
                 // Debe existir al menos uno
@@ -121,21 +140,33 @@ namespace Control_de_viajes.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(
-                    500,
-                    ex.InnerException?.Message ?? ex.ToString()
-                );
+                _logger.LogError(ex, "Failed to store a trip event for trip {TripId}.", tripId);
+                return StatusCode(500, new { message = "No se pudo guardar el evento." });
             }
         }
 
         //  OBTENER EVENTOS
         [HttpGet("{tripId}")]
-        public IActionResult GetEvents(int tripId)
+        [Authorize(Roles = "Conductor,Operaciones,Admin")]
+        public async Task<IActionResult> GetEvents(int tripId)
         {
-            var eventsList = _context.TripEvents
+            if (User.IsInRole("Conductor")
+                && !await _tripAccess.CanDriverAccessTripAsync(User, tripId))
+            {
+                return Forbid();
+            }
+            if (!User.IsInRole("Conductor")
+                && !User.IsInRole("Operaciones")
+                && !User.IsInRole("Admin"))
+            {
+                return Forbid();
+            }
+
+            var eventsList = await _context.TripEvents
+                .AsNoTracking()
                 .Where(e => e.TripId == tripId)
                 .OrderBy(e => e.CreatedAt)
-                .ToList();
+                .ToListAsync();
 
             return Ok(eventsList);
         }

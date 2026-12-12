@@ -175,6 +175,9 @@ namespace Control_de_viajes.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("PhotoRequirementVersion")
+                        .HasColumnType("integer");
+
                     b.Property<int>("SemiremolqueId")
                         .HasColumnType("integer");
 
@@ -209,6 +212,9 @@ namespace Control_de_viajes.Migrations
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("EvidenceCode")
+                        .HasColumnType("text");
 
                     b.Property<double?>("Latitude")
                         .HasColumnType("double precision");

@@ -1,0 +1,15 @@
+﻿.git
+**/bin/
+**/obj/
+**/node_modules/
+**/dist/
+**/logs/
+**/*.log
+.env*
+**/*.local.json
+**/*.secrets.json
+appsettings.Local.json
+appsettings.*.local.json
+verification/
+uploads/
+wwwroot/uploads/

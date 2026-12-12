@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Eye, EyeOff, Info } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
+import { apiErrorMessage, apiFetch } from '../apiClient';
 import { useNavigate } from 'react-router-dom';
 import API_URL from "../api";
 
@@ -67,27 +68,21 @@ const LoginScreen = () => {
       setLoading(true);
 
       try {
-        const response = await fetch(`${API_URL}/api/Auth/login-driver`, {
+        const response = await apiFetch(`${API_URL}/api/Auth/login-driver`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ carnet }),
         });
 
-        const text = await response.text();
-
         if (!response.ok) {
-          throw new Error('Carnet incorrecto');
+          const message = response.status === 401
+            ? 'Carnet incorrecto'
+            : await apiErrorMessage(response, 'No se pudo iniciar sesión.');
+          throw new Error(message);
         }
 
-        let data = JSON.parse(text);
-        login({
-          name: data.name,
-          role: 'Conductor',
-          token: data.token,
-        });
-
-        sessionStorage.setItem("token", data.token);
-        sessionStorage.setItem("user", JSON.stringify(data));
+        const data = await response.json();
+        login(data);
 
         navigate("/driver");
 
@@ -177,25 +172,21 @@ const LoginScreen = () => {
       setLoading(true);
 
       try {
-        const response = await fetch(`${API_URL}/api/Auth/login`, {
+        const response = await apiFetch(`${API_URL}/api/Auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username, password }),
         });
 
-        const text = await response.text();
-
         if (!response.ok) {
-          throw new Error('Usuario o contraseña incorrectos');
+          const message = response.status === 401
+            ? 'Usuario o contraseña incorrectos'
+            : await apiErrorMessage(response, 'No se pudo iniciar sesión.');
+          throw new Error(message);
         }
 
-        let data = JSON.parse(text);
-        login({
-          name: data.name,
-          role: data.role,
-          token: data.token,
-          username,
-        });
+        const data = await response.json();
+        login(data);
 
         if (data.role === "Operaciones" || data.role === "Admin") {
           navigate("/dashboard");

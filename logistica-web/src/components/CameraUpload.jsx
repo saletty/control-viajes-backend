@@ -1,15 +1,31 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { Camera, RefreshCw, Check, X } from 'lucide-react';
 import API_URL from "../api";
+import { apiErrorMessage, apiFetch } from '../apiClient';
 
 const CameraUpload = () => {
   const { tripId, type } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const fileInputRef = useRef(null);
+  const uploadInFlightRef = useRef(false);
 
   const queryParams = new URLSearchParams(window.location.search);
   const photoId = queryParams.get('photoId');
+  const cameraContext = location.state || {};
+  const expectedReturnPath = type?.toUpperCase() === 'SALIDA'
+    ? `/register-exit/${tripId}`
+    : type?.toUpperCase() === 'LLEGADA'
+      ? `/register-arrival/${tripId}`
+      : null;
+  const adminReturnPath = `/trip-details/${tripId}`;
+  const returnTo = [expectedReturnPath, adminReturnPath].includes(cameraContext.returnTo)
+    ? cameraContext.returnTo
+    : null;
+  const evidenceCode = cameraContext.photoRequirementVersion === 2
+    ? cameraContext.evidenceCode
+    : null;
 
   // Determinar rol del usuario para controlar galería y GPS
   const sessionUser = JSON.parse(sessionStorage.getItem("user") || "null");
@@ -22,6 +38,20 @@ const CameraUpload = () => {
   const isMountedRef = useRef(false);
   const [image, setImage] = useState(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState(null);
+  const [duplicateUpload, setDuplicateUpload] = useState(false);
+
+  const returnToRegistration = (refresh = false) => {
+    if (!returnTo) {
+      navigate(-1);
+      return;
+    }
+
+    navigate(returnTo, {
+      replace: true,
+      state: refresh ? { refreshToken: Date.now() } : null
+    });
+  };
 
   const startCamera = useCallback(async () => {
     const requestId = ++cameraRequestIdRef.current;
@@ -101,12 +131,20 @@ const CameraUpload = () => {
   };
 
   const uploadPhoto = async () => {
+    if (uploadInFlightRef.current) return;
     if (!image || !tripId) {
-      alert("Faltan datos");
+      setUploadError("No hay una fotografía lista para subir.");
+      return;
+    }
+    if (!photoId && cameraContext.photoRequirementVersion === 2 && !evidenceCode) {
+      setUploadError("No se identificó la evidencia requerida. Vuelve al registro y selecciónala nuevamente.");
       return;
     }
 
+    uploadInFlightRef.current = true;
     setUploading(true);
+    setUploadError(null);
+    setDuplicateUpload(false);
 
     try {
       const base64ToBlob = (base64) => {
@@ -153,23 +191,39 @@ const CameraUpload = () => {
         finalUrl = `${API_URL}/api/TripPhotos/update/${photoId}`;
         method = "PUT";
       } else {
+        if (evidenceCode) formData.append("evidenceCode", evidenceCode);
         finalUrl = `${API_URL}/api/TripPhotos/${tripId}?type=${(type || "").toUpperCase()}`;
         method = "POST";
       }
 
-      const uploadRes = await fetch(finalUrl, { method, body: formData });
+      const uploadRes = await apiFetch(finalUrl, { method, body: formData });
 
       if (uploadRes.ok) {
-        alert(photoId ? "Foto corregida ✔" : "Foto subida ✔");
-        navigate(-1);
+        returnToRegistration(true);
       } else {
         const text = await uploadRes.text();
-        alert("Error servidor: " + text);
+        let payload = {};
+        try {
+          payload = text ? JSON.parse(text) : {};
+        } catch {
+          payload = { message: text };
+        }
+        const duplicate = uploadRes.status === 409 && payload.error === "duplicate_evidence";
+        setDuplicateUpload(duplicate);
+        setUploadError(
+          (uploadRes.status === 401 || uploadRes.status === 403
+            ? await apiErrorMessage(uploadRes)
+            : payload.message) ||
+          (duplicate
+            ? "Esta evidencia ya fue registrada. Vuelve al registro para actualizar la información."
+            : `No se pudo subir la fotografía (HTTP ${uploadRes.status}). Puedes intentarlo nuevamente.`)
+        );
       }
     } catch (err) {
       console.error("ERROR REAL:", err);
-      alert("ERROR REAL: " + err.message);
+      setUploadError("No se pudo conectar con el servidor. La fotografía sigue disponible para reintentar.");
     } finally {
+      uploadInFlightRef.current = false;
       setUploading(false);
     }
   };
@@ -177,10 +231,29 @@ const CameraUpload = () => {
   return (
     <div className="min-h-screen bg-black flex flex-col items-center justify-between p-4 text-white">
       <div className="w-full flex justify-between items-center">
-        <button onClick={() => navigate(-1)} className="p-2"><X size={28} /></button>
-        <span className="font-bold uppercase tracking-widest text-sm">Cámara Terranera</span>
+        <button onClick={() => returnToRegistration()} className="p-2" disabled={uploading} aria-label="Volver al registro">
+          <X size={28} />
+        </button>
+        <span className="text-center text-sm font-bold uppercase tracking-widest">
+          {cameraContext.evidenceLabel || "Cámara Terranera"}
+        </span>
         <div className="w-10"></div>
       </div>
+
+      {uploadError && (
+        <div className="w-full max-w-md rounded-xl border border-red-400 bg-red-950 px-4 py-3 text-sm text-red-100" role="alert">
+          <p>{uploadError}</p>
+          {duplicateUpload && (
+            <button
+              type="button"
+              onClick={() => returnToRegistration(true)}
+              className="mt-3 min-h-10 rounded-lg bg-white px-4 py-2 font-bold text-red-900"
+            >
+              Volver al registro y actualizar
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="relative w-full max-w-md aspect-[3/4] bg-gray-900 rounded-3xl overflow-hidden shadow-2xl border border-gray-800">
         {!image ? (
@@ -229,7 +302,12 @@ const CameraUpload = () => {
         ) : (
           <>
             <button
-              onClick={() => { setImage(null); startCamera(); }}
+              onClick={() => {
+                setImage(null);
+                setUploadError(null);
+                setDuplicateUpload(false);
+                startCamera();
+              }}
               className="w-16 h-16 bg-gray-800 rounded-full flex items-center justify-center text-white active:scale-90 transition-transform"
               disabled={uploading}
             >

@@ -2,11 +2,13 @@ import { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Save } from 'lucide-react';
 import API_URL from '../api';
+import { apiErrorMessage, apiFetch } from '../apiClient';
 
 export default function EditTrip() {
   const { id } = useParams();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [tractos, setTractos] = useState([]);
   const [semis, setSemis] = useState([]);
@@ -25,27 +27,32 @@ export default function EditTrip() {
       try {
         // Cargar camiones para los desplegables
         const [tractosRes, semisRes, tripRes] = await Promise.all([
-          fetch(`${API_URL}/api/trucks?tipo=Tracto`),
-          fetch(`${API_URL}/api/trucks?tipo=Semiremolque`),
-          fetch(`${API_URL}/api/trips/${id}`)
+          apiFetch(`${API_URL}/api/trucks?tipo=Tracto`),
+          apiFetch(`${API_URL}/api/trucks?tipo=Semiremolque`),
+          apiFetch(`${API_URL}/api/trips/${id}`)
         ]);
 
-        if (tractosRes.ok) setTractos(await tractosRes.json());
-        if (semisRes.ok) setSemis(await semisRes.json());
-        
-        if (tripRes.ok) {
-          const trip = await tripRes.json();
-          setFormData({
-            nro: trip.nro || '',
-            driverName: trip.driverName || '',
-            origin: trip.origin || '',
-            destination: trip.destination || '',
-            tractoId: trip.tractoId || trip.tracto?.id || '',
-            semiremolqueId: trip.semiremolqueId || trip.semiremolque?.id || '',
-          });
-        }
+        if (!tractosRes.ok) throw new Error(await apiErrorMessage(tractosRes, 'No se pudieron cargar las unidades.'));
+        if (!semisRes.ok) throw new Error(await apiErrorMessage(semisRes, 'No se pudieron cargar las unidades.'));
+        if (!tripRes.ok) throw new Error(await apiErrorMessage(tripRes, 'No se pudo consultar el viaje.'));
+
+        const [tractosData, semisData, trip] = await Promise.all([
+          tractosRes.json(),
+          semisRes.json(),
+          tripRes.json()
+        ]);
+        setTractos(tractosData);
+        setSemis(semisData);
+        setFormData({
+          nro: trip.nro || '',
+          driverName: trip.driverName || '',
+          origin: trip.origin || '',
+          destination: trip.destination || '',
+          tractoId: trip.tractoId || trip.tracto?.id || '',
+          semiremolqueId: trip.semiremolqueId || trip.semiremolque?.id || '',
+        });
       } catch (err) {
-        console.error("Error al cargar datos del viaje:", err);
+        setLoadError(err.message || 'No se pudieron cargar los datos del viaje.');
       } finally {
         setLoading(false);
       }
@@ -58,7 +65,7 @@ export default function EditTrip() {
     e.preventDefault();
     setSubmitting(true);
     try {
-      const res = await fetch(`${API_URL}/api/trips/${id}`, {
+      const res = await apiFetch(`${API_URL}/api/trips/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -68,7 +75,7 @@ export default function EditTrip() {
         }),
       });
 
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw new Error(await apiErrorMessage(res, 'No se pudo actualizar el viaje.'));
 
       alert("Viaje actualizado correctamente");
       navigate('/operations');
@@ -83,6 +90,14 @@ export default function EditTrip() {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center text-gray-400">
         Cargando datos del viaje...
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center px-4">
+        <p role="alert" className="max-w-xl rounded-xl bg-red-50 p-4 text-sm text-red-700">{loadError}</p>
       </div>
     );
   }

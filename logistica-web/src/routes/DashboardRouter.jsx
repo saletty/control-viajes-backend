@@ -1,4 +1,4 @@
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
 import RegistroViaje from '../RegistroViaje'; // Tu componente actual
 // Importa aquí tus otros dashboards cuando los tengas listos
 // import OperationsDashboard from '../OperationsDashboard'; 

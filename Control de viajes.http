@@ -1,10 +1,12 @@
-@Control_de_viajes_HostAddress = http://localhost:5015
+﻿@Control_de_viajes_HostAddress = http://localhost:5015
+@LocalTestUsername = <SET_LOCALLY>
+@LocalTestPassword = <SET_LOCALLY>
 
-GET {{Control_de_viajes_HostAddress}}/weatherforecast/
-Accept: application/json
+# Replace only with synthetic local test credentials and never save them in this file.
+POST {{Control_de_viajes_HostAddress}}/api/Auth/login
+Content-Type: application/json
 
-"ConnectionStrings": {
-  "DefaultConnection": "server=mainline.proxy.rlwy.net;port=46717;database=railway;user=root;password=IpjvlSIRYZxRhFstBnqsOzdyZGbQqGNf"
+{
+  "username": "{{LocalTestUsername}}",
+  "password": "{{LocalTestPassword}}"
 }
-
-###

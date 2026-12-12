@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Control_de_viajes.Data; 
 using Control_de_viajes.Models;
@@ -7,6 +8,7 @@ namespace Control_de_viajes.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [Authorize(Roles = "Operaciones")]
     public class TrucksController : ControllerBase
     {
         private readonly AppDbContext _context;
@@ -20,6 +22,7 @@ namespace Control_de_viajes.Controllers
         [HttpGet]
         public async Task<IActionResult> GetTrucks()
         {
+            if (!User.IsInRole("Operaciones")) return Forbid();
             var trucks = await _context.Trucks.ToListAsync();
             return Ok(trucks);
         }
@@ -27,6 +30,7 @@ namespace Control_de_viajes.Controllers
         [HttpPost]
         public async Task<IActionResult> CreateTruck([FromBody] CreateTruckDto dto)
         {
+            if (!User.IsInRole("Operaciones")) return Forbid();
             var exists = await _context.Trucks.AnyAsync(t => t.Placa.ToLower() == dto.Placa.ToLower());
             if (exists) return BadRequest(new { message = "La placa ya está registrada." });
 

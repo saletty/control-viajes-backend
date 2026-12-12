@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Video, StopCircle, RefreshCw, Upload, CheckCircle } from 'lucide-react';
 import API_URL from "../api";
+import { apiErrorMessage, apiFetch } from '../apiClient';
 
 const VideoRecorder = ({ tripId, type, onUploadSuccess }) => {
   const [recording, setRecording] = useState(false);
@@ -58,7 +59,7 @@ const VideoRecorder = ({ tripId, type, onUploadSuccess }) => {
         });
       }, 1000);
 
-    } catch (err) {
+    } catch {
       alert("Error: Verifica permisos de cámara y micrófono.");
     }
   };
@@ -80,7 +81,7 @@ const VideoRecorder = ({ tripId, type, onUploadSuccess }) => {
     formData.append('file', videoBlob, `trip_${tripId}_video.mp4`);
 
     try {
-      const res = await fetch(`${API_URL}/api/TripVideos/${tripId}?type=${type}`, {
+      const res = await apiFetch(`${API_URL}/api/TripVideos/${tripId}?type=${type}`, {
         method: 'POST',
         body: formData,
       });
@@ -89,8 +90,7 @@ const VideoRecorder = ({ tripId, type, onUploadSuccess }) => {
         alert("Video de evidencia subido ✔");
         if (onUploadSuccess) onUploadSuccess();
       } else {
-        const errText = await res.text();
-        alert("Error al subir: " + errText);
+        alert(await apiErrorMessage(res, "No se pudo subir el video."));
       }
     } catch (err) {
       alert("Error de conexión: " + err.message);

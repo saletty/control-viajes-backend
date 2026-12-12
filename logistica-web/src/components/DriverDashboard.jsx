@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
 import { Truck, LogOut, Camera } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
+import { apiErrorMessage, apiFetch } from '../apiClient';
 import API_URL from "../api";
 
 const DriverDashboard = () => {
@@ -10,21 +11,22 @@ const DriverDashboard = () => {
 
   const [trips, setTrips] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
     const fetchDriverTrips = async () => {
   try {
-    const user = JSON.parse(sessionStorage.getItem("user"));
-
-    const res = await fetch(
-      `${API_URL}/api/Trips/driver/${encodeURIComponent(user.name)}`
+    const res = await apiFetch(
+      `${API_URL}/api/Trips/driver/${encodeURIComponent(user.id)}`
     );
+    if (!res.ok) throw new Error(await apiErrorMessage(res, 'No se pudieron cargar tus viajes.'));
 
     const data = await res.json();
 
     setTrips(data.filter((trip) => trip.status !== "Aprobado"));
 
   } catch (error) {
+    setLoadError(error.message || 'No se pudieron cargar tus viajes.');
     console.error("Error al cargar viajes", error);
   } finally {
     setLoading(false);
@@ -82,6 +84,8 @@ const DriverDashboard = () => {
           <h2 className="text-2xl font-bold text-gray-900">Mis Viajes</h2>
           <p className="text-gray-500">{trips.length} viajes asignados</p>
         </div>
+
+        {loadError && <p className="mb-4 rounded-xl bg-red-50 p-4 text-sm text-red-700">{loadError}</p>}
 
         <div className="grid gap-6">
 
@@ -157,7 +161,7 @@ const DriverDashboard = () => {
                         className="w-full bg-[#05050a] text-white py-5 rounded-2xl font-bold flex items-center justify-center gap-3 active:scale-[0.98] transition-transform text-lg"
                       >
                         <Camera size={22} />
-                        Registrar Salida AGESA
+                        Registrar Parqueo AGESA
                       </button>
                     )}
 
@@ -170,7 +174,7 @@ const DriverDashboard = () => {
                         }`}
                       >
                         <Camera size={22} />
-                        {trip.status === "Rechazado" ? "Corregir Evidencia (Rechazado)" : "Registrar Llegada NOVELIS"}
+                        {trip.status === "Rechazado" ? "Corregir Evidencia de Parqueo NOVELIS (Rechazado)" : "Registrar Parqueo NOVELIS"}
                       </button>
                     )}
 
