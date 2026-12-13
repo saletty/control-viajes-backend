@@ -12,6 +12,28 @@ public static async Task Main()
 {
 try
 {
+var focusedOnly = string.Equals(
+    Environment.GetEnvironmentVariable("PHOTO_REQUIREMENTS_FOCUSED_ONLY"),
+    "1",
+    StringComparison.Ordinal);
+if (focusedOnly)
+{
+    var focusedConnection = Environment.GetEnvironmentVariable("PHOTO_REQUIREMENTS_TEST_CONNECTION");
+    var focusedCount = PhotoRequirementsIntegrationChecks.RunPureCorrectionsChecks();
+    if (string.IsNullOrWhiteSpace(focusedConnection))
+    {
+        Console.WriteLine(
+            "SKIP: PostgreSQL controller integration checks; PHOTO_REQUIREMENTS_TEST_CONNECTION is not set to a local disposable database.");
+    }
+    else
+    {
+        focusedCount += await PhotoRequirementsIntegrationChecks.RunCorrectionsAsync(focusedConnection);
+    }
+
+    Console.WriteLine($"Completed {focusedCount} focused V1/V2 photo correction checks.");
+    return;
+}
+
 var passed = 0;
 
 void Check(bool condition, string name)
@@ -44,7 +66,9 @@ Check(historicalRequirements.Version == 1
 Check(versionOneRequirements.Stages.Single(s => s.Type == "SALIDA").RequiredCount == 3
     && versionOneRequirements.Stages.Single(s => s.Type == "LLEGADA").RequiredCount == 3,
     "version 1 requirements are 3/3");
-Check(versionTwoRequirements.Stages.Single(s => s.Type == "SALIDA").RequiredCount == 4
+Check(versionTwoRequirements.Stages.Single(s => s.Type == "FRONTERA").RequiredCount == 1
+    && versionTwoRequirements.Stages.Select(s => s.Type).SequenceEqual(new[] { "FRONTERA", "SALIDA", "LLEGADA" })
+    && versionTwoRequirements.Stages.Single(s => s.Type == "SALIDA").RequiredCount == 4
     && versionTwoRequirements.Stages.Single(s => s.Type == "LLEGADA").RequiredCount == 5,
     "version 2 requirements are 4/5");
 
@@ -71,7 +95,8 @@ Check(approvedHistoricalTrip.Status == "Aprobado"
     "historical approved and in-progress trips remain unchanged");
 
 var evidenceCodes = PhotoRequirementCatalog.EvidenceCodes;
-Check(evidenceCodes.Count == 9
+Check(evidenceCodes.Count == 10
+    && evidenceCodes.Where(e => e.Type == "FRONTERA").Select(e => e.Code).SequenceEqual(new[] { "ADUANA_ENTRY" })
     && evidenceCodes.Where(e => e.Type == "SALIDA").Select(e => e.Code).SequenceEqual(new[]
     {
         "AGESA_FRONT", "AGESA_REAR", "AGESA_SIDE", "AGESA_SEAL"

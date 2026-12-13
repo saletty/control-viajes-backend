@@ -73,14 +73,18 @@ namespace Control_de_viajes.Controllers
 
                 if (isVersionTwoStage)
                 {
-                    var existingStagePhotos = await _context.TripPhotos
-                        .Where(photo => photo.TripId == tripId && photo.Type.ToUpper() == canonicalType)
+                    var existingTripPhotos = await _context.TripPhotos
+                        .Where(photo => photo.TripId == tripId)
                         .ToListAsync();
+                    var existingStagePhotos = existingTripPhotos
+                        .Where(photo => string.Equals(photo.Type, canonicalType, StringComparison.OrdinalIgnoreCase))
+                        .ToArray();
                     var validation = PhotoEvidencePolicy.ValidateUpload(
                         lockedTrip.Trip,
                         type,
                         evidenceCode,
-                        existingStagePhotos);
+                        existingStagePhotos,
+                        existingTripPhotos);
                     if (!validation.IsValid)
                     {
                         var error = new
@@ -95,6 +99,7 @@ namespace Control_de_viajes.Controllers
                         };
                         return validation.ErrorCode == "duplicate_evidence"
                             || validation.ErrorCode == "evidence_limit_reached"
+                            || validation.ErrorCode == "customs_evidence_required"
                             ? Conflict(error)
                             : BadRequest(error);
                     }

@@ -16,6 +16,8 @@ const CameraUpload = () => {
   const cameraContext = location.state || {};
   const expectedReturnPath = type?.toUpperCase() === 'SALIDA'
     ? `/register-exit/${tripId}`
+    : type?.toUpperCase() === 'FRONTERA'
+      ? `/register-exit/${tripId}`
     : type?.toUpperCase() === 'LLEGADA'
       ? `/register-arrival/${tripId}`
       : null;

@@ -23,6 +23,11 @@ public static class PhotoEvidencePolicy
             return PhotoRequirementCatalog.LlegadaType;
         }
 
+        if (string.Equals(type?.Trim(), PhotoRequirementCatalog.FronteraType, StringComparison.OrdinalIgnoreCase))
+        {
+            return PhotoRequirementCatalog.FronteraType;
+        }
+
         return null;
     }
 
@@ -30,7 +35,8 @@ public static class PhotoEvidencePolicy
         Trip trip,
         string? type,
         string? evidenceCode,
-        IEnumerable<TripPhoto> existingStagePhotos)
+        IEnumerable<TripPhoto> existingStagePhotos,
+        IEnumerable<TripPhoto>? existingTripPhotos = null)
     {
         var canonicalType = CanonicalStage(type);
         if (trip.PhotoRequirementVersion != PhotoRequirementCatalog.ExpandedVersion
@@ -53,6 +59,19 @@ public static class PhotoEvidencePolicy
         }
 
         var photos = existingStagePhotos.ToArray();
+        if (canonicalType == PhotoRequirementCatalog.SalidaType
+            && !(existingTripPhotos ?? photos).Any(photo =>
+                string.Equals(photo.Type, PhotoRequirementCatalog.FronteraType, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(photo.EvidenceCode, PhotoRequirementCatalog.AduanaEntry, StringComparison.Ordinal)))
+        {
+            return new EvidenceUploadValidation(
+                false,
+                "customs_evidence_required",
+                "Registra primero la fotografía obligatoria de Ingreso a Aduana.",
+                canonicalType,
+                allowedCodes);
+        }
+
         if (photos.Any(photo => string.Equals(photo.EvidenceCode, evidenceCode, StringComparison.Ordinal)))
         {
             return new EvidenceUploadValidation(

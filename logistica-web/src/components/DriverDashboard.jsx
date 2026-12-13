@@ -161,7 +161,7 @@ const DriverDashboard = () => {
                         className="w-full bg-[#05050a] text-white py-5 rounded-2xl font-bold flex items-center justify-center gap-3 active:scale-[0.98] transition-transform text-lg"
                       >
                         <Camera size={22} />
-                        Registrar Parqueo AGESA
+                        {trip.photoRequirementVersion === 2 ? "Registrar Ingreso a Aduana" : "Registrar Parqueo AGESA"}
                       </button>
                     )}
 

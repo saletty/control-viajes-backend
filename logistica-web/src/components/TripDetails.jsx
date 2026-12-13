@@ -117,12 +117,16 @@ const TripDetails = () => {
   };
 
   const openAduanaInstructions = useCallback(() => {
+    const evidence = trip?.photoRequirementVersion === 2
+      ? PHOTO_EVIDENCE_DETAILS['ADUANA_ENTRY']
+      : null;
     setInstruction({
-      label: 'Ingreso a Aduana',
-      instruction: ADUANA_INSTRUCTION,
-      stageType: 'FRONTERA'
+      label: evidence?.label || 'Ingreso a Aduana',
+      instruction: evidence?.instruction || ADUANA_INSTRUCTION,
+      stageType: 'FRONTERA',
+      ...(evidence ? { evidenceCode: 'ADUANA_ENTRY' } : {})
     });
-  }, []);
+  }, [trip?.photoRequirementVersion]);
 
   const openEvidenceInstructions = useCallback((stageType, evidenceCode) => {
     const detail = PHOTO_EVIDENCE_DETAILS[evidenceCode];
@@ -221,6 +225,7 @@ const TripDetails = () => {
   if (!trip) return <div className="p-10 text-center">No se encontró el viaje.</div>;
 
   const salidaPresentation = getStagePresentation('SALIDA', salidaPhotos);
+  const fronteraPresentation = getStagePresentation('FRONTERA', fronteraPhotos);
   const llegadaPresentation = getStagePresentation('LLEGADA', llegadaPhotos);
   const eventDateLabel = groupDateLabel(events);
 
@@ -252,6 +257,10 @@ const TripDetails = () => {
           canDelete={canDeletePhotos}
           onDelete={setDeleteTarget}
           accent="blue"
+          photoRequirementVersion={trip.photoRequirementVersion}
+          evidence={fronteraPresentation}
+          onUploadEvidence={() => openEvidenceInstructions('FRONTERA', 'ADUANA_ENTRY')}
+          onRetryRequirements={() => setRetryCount((count) => count + 1)}
         />
 
         <PhotoSection

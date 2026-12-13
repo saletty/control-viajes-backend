@@ -6,7 +6,6 @@ import { apiErrorMessage, apiFetch } from '../apiClient';
 import PhotoInstructionDialog from "./PhotoInstructionDialog";
 import {
   PHOTO_EVIDENCE_DETAILS as EVIDENCE_DETAILS,
-  V2_EVIDENCE_CODES as EXPECTED_V2_CODES,
   formatPhotoUploadTime as formatUploadTime,
   getV2RequirementError
 } from "../utils/photoEvidence";
@@ -14,6 +13,7 @@ import {
 const LEGACY_PHOTO_COUNT = 3;
 
 const STAGE_DETAILS = {
+  FRONTERA: { location: "Aduana", routeType: "FRONTERA" },
   SALIDA: { location: "AGESA", routeType: "salida" },
   LLEGADA: { location: "NOVELIS", routeType: "llegada" }
 };
@@ -92,10 +92,9 @@ export default function PhotoRegistration({ stageType }) {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const stage = STAGE_DETAILS[stageType];
 
   const [trip, setTrip] = useState(null);
-  const [photos, setPhotos] = useState([]);
+  const [allPhotos, setAllPhotos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [retryCount, setRetryCount] = useState(0);
@@ -134,7 +133,7 @@ export default function PhotoRegistration({ stageType }) {
       if (!Array.isArray(tripPhotos)) throw new Error("La respuesta de fotografías no tiene el formato esperado.");
 
       setTrip(selectedTrip);
-      setPhotos(tripPhotos.filter((photo) => photo.type === stageType));
+      setAllPhotos(tripPhotos);
       setLoadError(null);
     } catch (error) {
       if (isCurrentRequest()) {
@@ -157,17 +156,24 @@ export default function PhotoRegistration({ stageType }) {
     };
   }, [loadData, location.key, retryCount]);
 
+  const isV2 = trip?.photoRequirementVersion === 2;
+  const isLegacy = trip?.photoRequirementVersion === null || trip?.photoRequirementVersion === 1;
+  const hasCustomsEvidence = allPhotos.some((photo) =>
+    photo.type === "FRONTERA" && photo.evidenceCode === "ADUANA_ENTRY"
+  );
+  const activeStageType = isV2 && stageType === "SALIDA" && !hasCustomsEvidence
+    ? "FRONTERA"
+    : stageType;
+  const stage = STAGE_DETAILS[activeStageType];
+  const photos = allPhotos.filter((photo) => photo.type === activeStageType);
   let requirementError = null;
   if (trip && trip.photoRequirementVersion !== null && trip.photoRequirementVersion !== 1) {
     requirementError = trip.photoRequirementVersion === 2
-      ? getV2RequirementError(trip, stageType)
+      ? getV2RequirementError(trip, activeStageType)
       : "No se pudo identificar la versión de requisitos de este viaje. Reintenta la consulta antes de continuar.";
   }
-
-  const isV2 = trip?.photoRequirementVersion === 2;
-  const isLegacy = trip?.photoRequirementVersion === null || trip?.photoRequirementVersion === 1;
   const requirementStage = isV2
-    ? trip?.photoEvidence?.stages?.find((item) => item.type === stageType)
+    ? trip?.photoEvidence?.stages?.find((item) => item.type === activeStageType)
     : null;
   const v2Codes = useMemo(
     () => requirementStage?.requiredEvidenceCodes || [],
@@ -293,7 +299,7 @@ export default function PhotoRegistration({ stageType }) {
           <ChevronLeft size={24} aria-hidden="true" />
         </button>
         <h1 className="text-lg font-bold tracking-tight sm:text-xl">
-          Registrar Parqueo {stage.location}
+          {activeStageType === "FRONTERA" ? "Registrar Ingreso a Aduana" : `Registrar Parqueo ${stage.location}`}
         </h1>
       </header>
 
@@ -328,7 +334,7 @@ export default function PhotoRegistration({ stageType }) {
         <section className="rounded-[2rem] border border-gray-100 bg-white p-5 shadow-sm sm:p-7" aria-labelledby="evidence-stage-title">
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
             <h2 id="evidence-stage-title" className="text-lg font-bold text-gray-900">
-              Fotos de Parqueo {stage.location}
+              {activeStageType === "FRONTERA" ? "Fotografía de Ingreso a Aduana" : `Fotos de Parqueo ${stage.location}`}
             </h2>
             <span className={`rounded-full px-4 py-1.5 text-xs font-black tracking-tight ${
               canConfirm ? "bg-green-100 text-green-700" : "bg-blue-50 text-blue-700"

@@ -20,6 +20,361 @@ public static class PhotoRequirementsIntegrationChecks
     private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
     private static readonly DateTime InitialTimestamp = new(2025, 1, 2, 3, 4, 5, DateTimeKind.Utc);
 
+    public static int RunPureCorrectionsChecks()
+    {
+        var passed = 0;
+        void Check(bool condition, string name)
+        {
+            if (!condition) throw new InvalidOperationException($"FAIL: {name}");
+            passed++;
+            Console.WriteLine($"PASS: {name}");
+        }
+
+        var v2Stages = PhotoRequirementCatalog.ForVersion(2).Stages;
+        Check(v2Stages.Select(stage => stage.Type).SequenceEqual(new[] { "FRONTERA", "SALIDA", "LLEGADA" })
+            && v2Stages.Select(stage => stage.RequiredCount).SequenceEqual(new[] { 1, 4, 5 }),
+            "V2 orders one Aduana photo before the four AGESA and five NOVELIS photos");
+
+        var v2Trip = new Trip { PhotoRequirementVersion = 2 };
+        var none = Array.Empty<TripPhoto>();
+        var blockedAgesa = PhotoEvidencePolicy.ValidateUpload(
+            v2Trip,
+            "SALIDA",
+            "AGESA_FRONT",
+            none,
+            none);
+        Check(!blockedAgesa.IsValid && blockedAgesa.ErrorCode == "customs_evidence_required",
+            "V2 AGESA policy rejects upload until Aduana evidence exists");
+
+        var legacyFrontera = new TripPhoto { Type = "FRONTERA", EvidenceCode = null };
+        var unclassifiedCustomsDoesNotUnlockAgesa = PhotoEvidencePolicy.ValidateUpload(
+            v2Trip,
+            "SALIDA",
+            "AGESA_FRONT",
+            none,
+            new[] { legacyFrontera });
+        Check(!unclassifiedCustomsDoesNotUnlockAgesa.IsValid
+            && unclassifiedCustomsDoesNotUnlockAgesa.ErrorCode == "customs_evidence_required",
+            "an old unclassified FRONTERA photo does not satisfy the V2 Aduana prerequisite");
+
+        var customsValidation = PhotoEvidencePolicy.ValidateUpload(
+            v2Trip,
+            "FRONTERA",
+            "ADUANA_ENTRY",
+            none,
+            none);
+        Check(customsValidation.IsValid && customsValidation.CanonicalType == "FRONTERA",
+            "V2 accepts the required Aduana code using the existing FRONTERA type");
+        var customsPhoto = new TripPhoto { Type = "FRONTERA", EvidenceCode = "ADUANA_ENTRY" };
+        var agesaAfterCustoms = PhotoEvidencePolicy.ValidateUpload(
+            v2Trip,
+            "SALIDA",
+            "AGESA_FRONT",
+            none,
+            new[] { customsPhoto });
+        Check(agesaAfterCustoms.IsValid,
+            "V2 allows AGESA after the coded Aduana photo exists");
+        var invalidCustomsCode = PhotoEvidencePolicy.ValidateUpload(
+            v2Trip,
+            "FRONTERA",
+            "NOVELIS_RECEIPT",
+            none,
+            none);
+        Check(!invalidCustomsCode.IsValid && invalidCustomsCode.ErrorCode == "invalid_evidence_code",
+            "V2 rejects evidence codes that do not belong to FRONTERA");
+
+        var v1Trip = new Trip { PhotoRequirementVersion = 1 };
+        var v1Upload = PhotoEvidencePolicy.ValidateUpload(v1Trip, "SALIDA", null, none);
+        var v1Stages = PhotoRequirementCatalog.ForVersion(null).Stages;
+        Check(v1Upload.IsValid
+            && v1Stages.Select(stage => stage.RequiredCount).SequenceEqual(new[] { 3, 3 }),
+            "V1 uploads need no Aduana or EvidenceCode and historical trips keep 3/3 requirements");
+
+        var summary = PhotoRequirementCatalog.Summarize(2, new[] { customsPhoto });
+        Check(summary.Stages[0].Type == "FRONTERA"
+            && summary.Stages[0].RegisteredEvidenceCodes.SequenceEqual(new[] { "ADUANA_ENTRY" })
+            && summary.Stages[0].MissingCount == 0,
+            "V2 evidence summary marks the Aduana stage complete from the FRONTERA photo");
+
+        Console.WriteLine($"Completed {passed} focused V1/V2 photo policy checks without a database connection.");
+        return passed;
+    }
+
+    public static async Task<int> RunCorrectionsAsync(string connectionString)
+    {
+        var connection = new NpgsqlConnectionStringBuilder(connectionString);
+        var databaseName = connection.Database ?? string.Empty;
+        if (!(string.Equals(connection.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase)
+              || string.Equals(connection.Host, "localhost", StringComparison.OrdinalIgnoreCase)
+              || string.Equals(connection.Host, "::1", StringComparison.OrdinalIgnoreCase))
+            || !databaseName.StartsWith("photo_requirements_phase4_", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "Focused photo correction checks require a local disposable photo_requirements_phase4_<run-id> database.");
+        }
+
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql(connection.ConnectionString)
+            .Options;
+        await using (var setup = new AppDbContext(options))
+        {
+            await setup.Database.EnsureCreatedAsync();
+        }
+
+        var passed = 0;
+        var storage = new FakeTripPhotoStorage();
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var driver = new User
+        {
+            Username = $"photo-correction-driver-{suffix}",
+            Password = "synthetic-only",
+            Name = $"Chofer de corrección {suffix}",
+            Role = "Conductor"
+        };
+
+        await using (var context = new AppDbContext(options))
+        {
+            context.Users.Add(driver);
+            await context.SaveChangesAsync();
+        }
+
+        void Check(bool condition, string name)
+        {
+            if (!condition) throw new InvalidOperationException($"FAIL: {name}");
+            passed++;
+            Console.WriteLine($"PASS: {name}");
+        }
+
+        static int StatusCode(IActionResult result) => result switch
+        {
+            OkObjectResult => 200,
+            ConflictObjectResult => 409,
+            BadRequestObjectResult => 400,
+            ObjectResult { StatusCode: int status } => status,
+            StatusCodeResult status => status.StatusCode,
+            _ => 0
+        };
+
+        ClaimsPrincipal DriverPrincipal()
+        {
+            var claims = new[]
+            {
+                new Claim("sub", driver.Id.ToString()),
+                new Claim("role", driver.Role),
+                new Claim("name", driver.Name)
+            };
+            return new ClaimsPrincipal(new ClaimsIdentity(
+                claims,
+                "verification",
+                nameType: "name",
+                roleType: "role"));
+        }
+
+        async Task<Trip> CreateTripAsync(int version, string status = "Pendiente")
+        {
+            await using var context = new AppDbContext(options);
+            var number = Guid.NewGuid().ToString("N")[..8];
+            var tractor = new Truck { Placa = $"T-{number}", Tipo = "Tracto" };
+            var trailer = new Truck { Placa = $"S-{number}", Tipo = "Semiremolque" };
+            context.Trucks.AddRange(tractor, trailer);
+            await context.SaveChangesAsync();
+            var trip = new Trip
+            {
+                Nro = number,
+                Origin = "Origen de prueba",
+                Destination = "Destino de prueba",
+                DriverName = driver.Name,
+                Status = status,
+                PhotoRequirementVersion = version,
+                TractoId = tractor.Id,
+                SemiremolqueId = trailer.Id,
+                CreatedAt = DateTime.UtcNow,
+                StartDate = DateTime.UtcNow
+            };
+            context.Trips.Add(trip);
+            await context.SaveChangesAsync();
+            return trip;
+        }
+
+        async Task<IActionResult> UploadAsync(int tripId, string type, string? code)
+        {
+            await using var context = new AppDbContext(options);
+            var controller = new TripPhotosController(
+                context,
+                storage,
+                new TripMutationCoordinator(context),
+                new TripAccessService(context));
+            controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext { User = DriverPrincipal() }
+            };
+            using var stream = new MemoryStream(new byte[] { 4, 3, 2, 1 });
+            IFormFile file = new FormFile(stream, 0, stream.Length, "file", "evidence.jpg");
+            return await controller.UploadPhoto(tripId, file, type, null, null, null, code);
+        }
+
+        async Task<IActionResult> StartAsync(int tripId)
+        {
+            await using var context = new AppDbContext(options);
+            var controller = new TripsController(
+                context,
+                new StaticOptionsMonitor<PhotoRequirementsOptions>(new PhotoRequirementsOptions()),
+                new TripMutationCoordinator(context),
+                new TripAccessService(context),
+                NullLogger<TripsController>.Instance);
+            controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext { User = DriverPrincipal() }
+            };
+            return await controller.StartTrip(tripId);
+        }
+
+        async Task<IActionResult> FinishAsync(int tripId)
+        {
+            await using var context = new AppDbContext(options);
+            var controller = new TripsController(
+                context,
+                new StaticOptionsMonitor<PhotoRequirementsOptions>(new PhotoRequirementsOptions()),
+                new TripMutationCoordinator(context),
+                new TripAccessService(context),
+                NullLogger<TripsController>.Instance);
+            controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext { User = DriverPrincipal() }
+            };
+            return await controller.FinishTrip(tripId);
+        }
+
+        var v2Stages = PhotoRequirementCatalog.ForVersion(2).Stages;
+        Check(v2Stages.Select(stage => stage.Type).SequenceEqual(new[] { "FRONTERA", "SALIDA", "LLEGADA" })
+            && v2Stages.Select(stage => stage.RequiredCount).SequenceEqual(new[] { 1, 4, 5 }),
+            "V2 requires Aduana first, followed by four AGESA and five NOVELIS photos");
+        Check(PhotoRequirementCatalog.ForVersion(1).Stages.Select(stage => stage.RequiredCount)
+                .SequenceEqual(new[] { 3, 3 })
+            && PhotoRequirementCatalog.ForVersion(null).Version == 1,
+            "V1 and unversioned historical trips keep the original 3/3 requirements");
+
+        var v2Trip = await CreateTripAsync(PhotoRequirementCatalog.ExpandedVersion);
+        var uploadsBeforeGate = storage.UploadCount;
+        var blockedAgesa = await UploadAsync(v2Trip.Id, "SALIDA", "AGESA_FRONT");
+        Check(StatusCode(blockedAgesa) == 409
+            && storage.UploadCount == uploadsBeforeGate,
+            "backend rejects V2 AGESA before Aduana and never sends the file to storage");
+
+        var invalidCustoms = await UploadAsync(v2Trip.Id, "FRONTERA", "NOVELIS_RECEIPT");
+        Check(StatusCode(invalidCustoms) == 400 && storage.UploadCount == uploadsBeforeGate,
+            "FRONTERA accepts only the V2 Aduana evidence code");
+        Check(StatusCode(await UploadAsync(v2Trip.Id, "FRONTERA", "ADUANA_ENTRY")) == 200,
+            "driver can register the required V2 Aduana photo");
+        Check(StatusCode(await UploadAsync(v2Trip.Id, "SALIDA", "AGESA_FRONT")) == 200,
+            "V2 AGESA registration is allowed after Aduana exists");
+        Check(StatusCode(await UploadAsync(v2Trip.Id, "FRONTERA", "ADUANA_ENTRY")) == 409,
+            "V2 Aduana evidence cannot be duplicated");
+
+        var incompleteV2Start = await StartAsync(v2Trip.Id);
+        Check(StatusCode(incompleteV2Start) == 409,
+            "V2 trip cannot start until every Aduana and AGESA evidence is registered");
+        var incompleteStartJson = JsonSerializer.SerializeToElement(
+            ((ConflictObjectResult)incompleteV2Start).Value,
+            WebJson);
+        Check(incompleteStartJson.GetProperty("missingEvidenceCodes").EnumerateArray()
+                .Select(code => code.GetString())
+                .SequenceEqual(new[] { "AGESA_REAR", "AGESA_SIDE", "AGESA_SEAL" })
+            && (await ReadTripStatusAsync(v2Trip.Id)) == "Pendiente",
+            "V2 start reports remaining AGESA codes and preserves the pending state");
+
+        var v2WithoutCustoms = await CreateTripAsync(PhotoRequirementCatalog.ExpandedVersion);
+        await using (var context = new AppDbContext(options))
+        {
+            var agesaCodes = new[] { "AGESA_FRONT", "AGESA_REAR", "AGESA_SIDE", "AGESA_SEAL" };
+            context.TripPhotos.AddRange(agesaCodes.Select((code, index) => new TripPhoto
+            {
+                TripId = v2WithoutCustoms.Id,
+                Url = $"https://test.invalid/seed/{v2WithoutCustoms.Id}/{index}.jpg",
+                Type = "SALIDA",
+                EvidenceCode = code,
+                CreatedAt = InitialTimestamp.AddMinutes(index)
+            }));
+            await context.SaveChangesAsync();
+        }
+        var missingCustomsStart = await StartAsync(v2WithoutCustoms.Id);
+        var missingCustomsJson = JsonSerializer.SerializeToElement(
+            ((ConflictObjectResult)missingCustomsStart).Value,
+            WebJson);
+        Check(StatusCode(missingCustomsStart) == 409
+            && missingCustomsJson.GetProperty("missingEvidenceCodes").EnumerateArray()
+                .Select(code => code.GetString())
+                .SequenceEqual(new[] { "ADUANA_ENTRY" })
+            && (await ReadTripStatusAsync(v2WithoutCustoms.Id)) == "Pendiente",
+            "V2 start remains blocked when AGESA photos exist but Aduana has not been recorded");
+
+        await using (var context = new AppDbContext(options))
+        {
+            var photos = await context.TripPhotos.Where(photo => photo.TripId == v2Trip.Id).ToListAsync();
+            var summary = PhotoRequirementCatalog.Summarize(v2Trip.PhotoRequirementVersion, photos);
+            Check(summary.Stages.Select(stage => stage.Type).SequenceEqual(new[] { "FRONTERA", "SALIDA", "LLEGADA" })
+                && summary.Stages.Select(stage => stage.RequiredCount).SequenceEqual(new[] { 1, 4, 5 })
+                && summary.Stages[0].RegisteredEvidenceCodes.SequenceEqual(new[] { "ADUANA_ENTRY" }),
+                "V2 API summary reports the ordered Aduana, AGESA, and NOVELIS evidence slots");
+        }
+
+        foreach (var code in new[] { "AGESA_REAR", "AGESA_SIDE", "AGESA_SEAL" })
+        {
+            Check(StatusCode(await UploadAsync(v2Trip.Id, "SALIDA", code)) == 200,
+                $"the remaining V2 AGESA evidence {code} uploads after Aduana");
+        }
+        Check(StatusCode(await StartAsync(v2Trip.Id)) == 200
+            && (await ReadTripStatusAsync(v2Trip.Id)) == "EnRuta",
+            "the V2 trip proceeds from complete Aduana and AGESA evidence to NOVELIS");
+
+        foreach (var code in new[]
+        {
+            "NOVELIS_FRONT", "NOVELIS_REAR", "NOVELIS_SEAL", "NOVELIS_OPEN_SIDE", "NOVELIS_RECEIPT"
+        })
+        {
+            Check(StatusCode(await UploadAsync(v2Trip.Id, "LLEGADA", code)) == 200,
+                $"the V2 NOVELIS evidence {code} uploads after AGESA");
+        }
+        Check(StatusCode(await FinishAsync(v2Trip.Id)) == 200
+            && (await ReadTripStatusAsync(v2Trip.Id)) == "Revision",
+            "the V2 flow completes from Aduana through AGESA and NOVELIS");
+        await using (var context = new AppDbContext(options))
+        {
+            var completePhotos = await context.TripPhotos.Where(photo => photo.TripId == v2Trip.Id).ToListAsync();
+            var completeSummary = PhotoRequirementCatalog.Summarize(v2Trip.PhotoRequirementVersion, completePhotos);
+            Check(completeSummary.Stages.Select(stage => stage.RegisteredCount).SequenceEqual(new[] { 1, 4, 5 })
+                && completeSummary.Stages.All(stage => stage.MissingCount == 0),
+                "the completed V2 evidence summary reports 1 Aduana, 4 AGESA, and 5 NOVELIS photos");
+        }
+
+        var v1Trip = await CreateTripAsync(PhotoRequirementCatalog.OriginalVersion);
+        Check(StatusCode(await UploadAsync(v1Trip.Id, "SALIDA", null)) == 200,
+            "V1 SALIDA remains usable without Aduana or a V2 EvidenceCode");
+        Check(StatusCode(await StartAsync(v1Trip.Id)) == 200
+            && (await ReadTripStatusAsync(v1Trip.Id)) == "EnRuta",
+            "V1 can still start under the original photo-count policy");
+        await using (var context = new AppDbContext(options))
+        {
+            var v1Summary = PhotoRequirementCatalog.Summarize(
+                v1Trip.PhotoRequirementVersion,
+                await context.TripPhotos.Where(photo => photo.TripId == v1Trip.Id).ToListAsync());
+            Check(v1Summary.Stages.Select(stage => stage.RequiredCount).SequenceEqual(new[] { 3, 3 })
+                && v1Summary.Stages[0].MissingCount == 2,
+                "V1 photo counts remain count-based and unchanged by the V2 Aduana requirement");
+        }
+
+        Console.WriteLine($"Completed {passed} focused photo correction checks against local disposable database {databaseName}.");
+        return passed;
+
+        async Task<string?> ReadTripStatusAsync(int tripId)
+        {
+            await using var context = new AppDbContext(options);
+            return await context.Trips.Where(trip => trip.Id == tripId)
+                .Select(trip => trip.Status)
+                .SingleAsync();
+        }
+    }
+
     public static async Task<int> RunAsync(string connectionString)
     {
         var connection = new NpgsqlConnectionStringBuilder(connectionString);
@@ -332,6 +687,12 @@ public static class PhotoRequirementsIntegrationChecks
             "version-1 upload keeps optional EvidenceCode behavior without the version-2 catalog restrictions");
 
         var agesaTrip = await CreateTripAsync(2, "Pendiente", InitialTimestamp, null);
+        var agesaBeforeCustomsCount = storage.UploadCount;
+        Check(StatusCode(await UploadAsync(agesaTrip.Id, "SALIDA", "AGESA_FRONT")) == 409
+            && storage.UploadCount == agesaBeforeCustomsCount,
+            "version-2 AGESA upload is blocked until the Aduana evidence has been registered");
+        Check(StatusCode(await UploadAsync(agesaTrip.Id, "FRONTERA", "ADUANA_ENTRY")) == 200,
+            "version-2 Aduana evidence can be registered before AGESA");
         foreach (var code in new[] { "AGESA_FRONT", "AGESA_REAR", "AGESA_SIDE" })
         {
             Check(StatusCode(await UploadAsync(agesaTrip.Id, "SALIDA", code)) == 200,
@@ -356,8 +717,8 @@ public static class PhotoRequirementsIntegrationChecks
             "an unassigned driver cannot distinguish a nonexistent trip and never reaches storage upload");
 
         var fronteraUpload = await UploadAsync(agesaTrip.Id, "FRONTERA", "NOVELIS_RECEIPT");
-        Check(StatusCode(fronteraUpload) == 200,
-            "FRONTERA remains outside SALIDA and LLEGADA EvidenceCode validation");
+        Check(StatusCode(fronteraUpload) == 400,
+            "version-2 FRONTERA accepts only the Aduana evidence code");
         await using (var context = NewContext())
         {
             context.TripEvents.Add(new TripEvent
@@ -382,7 +743,8 @@ public static class PhotoRequirementsIntegrationChecks
         await using (var context = NewContext())
         {
             var detailResult = await NewTripsController(context).GetTripById(agesaTrip.Id);
-            var evidence = Payload(detailResult).GetProperty("photoEvidence").GetProperty("stages")[0];
+            var evidence = Payload(detailResult).GetProperty("photoEvidence").GetProperty("stages")
+                .EnumerateArray().Single(stage => stage.GetProperty("type").GetString() == "SALIDA");
             Check(evidence.GetProperty("missingCount").GetInt32() == 1
                 && evidence.GetProperty("missingEvidenceCodes").EnumerateArray()
                     .Select(code => code.GetString()).SequenceEqual(new[] { "AGESA_SEAL" }),
@@ -425,13 +787,14 @@ public static class PhotoRequirementsIntegrationChecks
 
             var detail = (OkObjectResult)await NewTripsController(context).GetTripById(agesaTrip.Id);
             var detailJson = JsonSerializer.SerializeToElement(detail.Value, WebJson);
+            var salidaRequirements = detailJson.GetProperty("photoRequirements").GetProperty("stages")
+                .EnumerateArray().Single(stage => stage.GetProperty("type").GetString() == "SALIDA");
+            var salidaEvidence = detailJson.GetProperty("photoEvidence").GetProperty("stages")
+                .EnumerateArray().Single(stage => stage.GetProperty("type").GetString() == "SALIDA");
             Check(detailJson.GetProperty("photoRequirementVersion").GetInt32() == 2
-                && detailJson.GetProperty("photoRequirements").GetProperty("stages")[0]
-                    .GetProperty("requiredCount").GetInt32() == 4
-                && detailJson.GetProperty("photoEvidence").GetProperty("stages")[0]
-                    .GetProperty("registeredEvidenceCodes").GetArrayLength() == 4
-                && detailJson.GetProperty("photoEvidence").GetProperty("stages")[0]
-                    .GetProperty("missingCount").GetInt32() == 0,
+                && salidaRequirements.GetProperty("requiredCount").GetInt32() == 4
+                && salidaEvidence.GetProperty("registeredEvidenceCodes").GetArrayLength() == 4
+                && salidaEvidence.GetProperty("missingCount").GetInt32() == 0,
                 "trip detail adds version, required stages, and registered evidence without removing existing properties");
         }
 
@@ -441,7 +804,7 @@ public static class PhotoRequirementsIntegrationChecks
             ("SALIDA", "AGESA_REAR"),
             ("SALIDA", "AGESA_SIDE"),
             ("SALIDA", "AGESA_SEAL"),
-            ("FRONTERA", "NOVELIS_RECEIPT"));
+            ("FRONTERA", "ADUANA_ENTRY"));
         foreach (var code in new[] { "NOVELIS_FRONT", "NOVELIS_REAR", "NOVELIS_SEAL", "NOVELIS_OPEN_SIDE" })
         {
             Check(StatusCode(await UploadAsync(novelisTrip.Id, "LLEGADA", code)) == 200,
@@ -829,6 +1192,8 @@ public static class PhotoRequirementsIntegrationChecks
             "replacement/deletion race leaves no unreferenced newly uploaded test asset");
 
         var concurrentTrip = await CreateTripAsync(2, "Pendiente");
+        Check(StatusCode(await UploadAsync(concurrentTrip.Id, "FRONTERA", "ADUANA_ENTRY")) == 200,
+            "concurrency test fixture registers Aduana before its AGESA race");
         var competingUploads = await Task.WhenAll(
             UploadAsync(concurrentTrip.Id, "SALIDA", "AGESA_FRONT"),
             UploadAsync(concurrentTrip.Id, "SALIDA", "AGESA_FRONT"));
@@ -839,6 +1204,8 @@ public static class PhotoRequirementsIntegrationChecks
             "simultaneous same-code requests serialize on the PostgreSQL trip-row lock and persist one evidence");
 
         var transitionRaceTrip = await CreateTripAsync(2, "Pendiente", InitialTimestamp, null);
+        Check(StatusCode(await UploadAsync(transitionRaceTrip.Id, "FRONTERA", "ADUANA_ENTRY")) == 200,
+            "transition race fixture registers Aduana before AGESA evidence");
         foreach (var code in new[] { "AGESA_FRONT", "AGESA_REAR", "AGESA_SIDE" })
         {
             Check(StatusCode(await UploadAsync(transitionRaceTrip.Id, "SALIDA", code)) == 200,

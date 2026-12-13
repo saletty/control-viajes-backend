@@ -220,19 +220,25 @@ namespace Control_de_viajes.Controllers
 
                 var photos = await _context.TripPhotos
                     .Where(photo => photo.TripId == id
-                        && (photo.Type.ToUpper() == PhotoRequirementCatalog.SalidaType
+                        && (photo.Type.ToUpper() == PhotoRequirementCatalog.FronteraType
+                            || photo.Type.ToUpper() == PhotoRequirementCatalog.SalidaType
                             || photo.Type.ToUpper() == PhotoRequirementCatalog.LlegadaType))
                     .ToListAsync();
                 var missingEvidenceCodes = PhotoEvidencePolicy.MissingEvidenceCodes(
-                    trip,
-                    PhotoRequirementCatalog.SalidaType,
-                    photos);
-                if (missingEvidenceCodes.Count > 0)
+                        trip,
+                        PhotoRequirementCatalog.FronteraType,
+                        photos)
+                    .Concat(PhotoEvidencePolicy.MissingEvidenceCodes(
+                        trip,
+                        PhotoRequirementCatalog.SalidaType,
+                        photos))
+                    .ToArray();
+                if (missingEvidenceCodes.Length > 0)
                 {
                     return Conflict(new
                     {
                         error = "missing_evidence",
-                        message = "No se puede iniciar el viaje: faltan evidencias obligatorias de SALIDA.",
+                        message = "No se puede iniciar el viaje: faltan evidencias obligatorias de Ingreso a Aduana o AGESA.",
                         tripId = id,
                         photoRequirementVersion = trip.PhotoRequirementVersion,
                         type = PhotoRequirementCatalog.SalidaType,

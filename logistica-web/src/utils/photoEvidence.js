@@ -1,4 +1,9 @@
 export const PHOTO_EVIDENCE_DETAILS = Object.freeze({
+  ADUANA_ENTRY: {
+    type: "FRONTERA",
+    label: "Ingreso a Aduana",
+    instruction: "Registra una fotografía del camión al ingresar a Aduana, antes de continuar con las fotografías de Parqueo AGESA."
+  },
   AGESA_FRONT: {
     type: "SALIDA",
     label: "Frente del camión desde lejos",
@@ -47,6 +52,7 @@ export const PHOTO_EVIDENCE_DETAILS = Object.freeze({
 });
 
 export const V2_EVIDENCE_CODES = Object.freeze({
+  FRONTERA: Object.freeze(["ADUANA_ENTRY"]),
   SALIDA: Object.freeze(["AGESA_FRONT", "AGESA_REAR", "AGESA_SIDE", "AGESA_SEAL"]),
   LLEGADA: Object.freeze([
     "NOVELIS_FRONT",

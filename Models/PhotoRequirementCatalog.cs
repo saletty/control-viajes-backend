@@ -35,6 +35,7 @@ namespace Control_de_viajes.Models
         public const string AgesaRear = "AGESA_REAR";
         public const string AgesaSide = "AGESA_SIDE";
         public const string AgesaSeal = "AGESA_SEAL";
+        public const string AduanaEntry = "ADUANA_ENTRY";
 
         public const string NovelisFront = "NOVELIS_FRONT";
         public const string NovelisRear = "NOVELIS_REAR";
@@ -56,6 +57,7 @@ namespace Control_de_viajes.Models
                     ExpandedVersion,
                     Array.AsReadOnly(new[]
                     {
+                        new PhotoStageRequirement(FronteraType, 1),
                         new PhotoStageRequirement(SalidaType, 4),
                         new PhotoStageRequirement(LlegadaType, 5)
                     }))
@@ -64,6 +66,7 @@ namespace Control_de_viajes.Models
         public static IReadOnlyList<EvidenceCodeDefinition> EvidenceCodes { get; } =
             Array.AsReadOnly(new[]
             {
+                new EvidenceCodeDefinition(AduanaEntry, FronteraType),
                 new EvidenceCodeDefinition(AgesaFront, SalidaType),
                 new EvidenceCodeDefinition(AgesaRear, SalidaType),
                 new EvidenceCodeDefinition(AgesaSide, SalidaType),
